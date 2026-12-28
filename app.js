@@ -239,3 +239,90 @@ function saveCarrierSettings(form, carrier){
 function ordersTable(list){
   return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${o.id}</td><td>${o.customer}</td><td>${o.phone}</td><td>${o.city||'—'}</td><td>${o.district||'—'}</td><td>${o.street||'—'}</td><td>${o.courierName||o.carrier}</td><td><span class="status blue">${o.status}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${o.id}')">🖨️ بوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${o.id}')">واتساب</button></td></tr>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
+v class="field"><label>الوزن (كجم)</label><input name="weight" type="number" step="0.1" value="1.0"></div>
+      </div>
+    </div>
+
+    <div class="fields span2 actions"><button class="btn primary">حفظ الطلب</button><button type="button" class="btn secondary" onclick="render('dashboard')">إلغاء</button></div>
+    
+    </form></div>`;
+    document.getElementById('orderForm').onsubmit = e => {
+      e.preventDefault();
+      let d = Object.fromEntries(new FormData(e.target));
+      let selected = couriers.find(cr=>cr.id===d.courierId);
+      orders.unshift({
+        id: d.orderNum,
+        ...d,
+        pieces: d.qty,
+        courierName: selected ? selected.name : '',
+        courierPhone: selected ? selected.phone : '',
+        status: 'جديد'
+      });
+      saveOrders();
+      toast('تم حفظ الطلب بنجاح');
+      render('dashboard');
+    };
+  }
+  else if(page==='orders'||page==='new-orders'){
+    let list = page==='new-orders'?orders.filter(x=>x.status==='جديد'):orders;
+    c.innerHTML = `<div class="panel"><div class="panel-head"><h3>${titles[page]}</h3><button class="btn primary" onclick="render('create')">＋ إنشاء طلب</button></div>${list.length?ordersTable(list):'<div class="empty">لا توجد طلبات للعرض حالياً.</div>'}</div>`;
+  }
+  else if(page==='couriers'){
+    let ed = editingCourierId ? couriers.find(x=>x.id===editingCourierId) : null;
+    c.innerHTML = `<div class="form-card" style="margin-bottom:18px"><h3>${ed?'تعديل بيانات المندوب':'إضافة مندوب جديد'}</h3><form id="courierForm" class="fields"><div class="field"><label>اسم المندوب *</label><input name="name" required value="${ed?ed.name:''}" placeholder="مثال: أحمد محمد"></div><div class="field"><label>رقم الجوال (واتساب) *</label><input name="phone" required value="${ed?ed.phone:''}" placeholder="05xxxxxxxx"></div><div class="field span2"><label>المنطقة / التغطية</label><input name="area" value="${ed?(ed.area||''):''}" placeholder="مثال: جنوب وغرب الرياض"></div><div class="span2 actions"><button class="btn primary">${ed?'حفظ التعديل':'＋ إضافة المندوب'}</button>${ed?'<button type="button" class="btn secondary" onclick="cancelEditCourier()">إلغاء التعديل</button>':''}</div></form></div>
+    <div class="panel"><div class="panel-head"><h3>قائمة المناديب (${couriers.length})</h3></div>${couriers.length?`<div class="table-wrap"><table><thead><tr><th>الاسم</th><th>الجوال</th><th>المنطقة</th><th>إجراءات</th></tr></thead><tbody>${couriers.map(cr=>`<tr><td>${cr.name}</td><td dir="ltr">${cr.phone}</td><td>${cr.area||'—'}</td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="editCourier('${cr.id}')">تعديل</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px;color:#b91c1c" onclick="deleteCourier('${cr.id}')">حذف</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">لا يوجد مناديب مسجلون بعد. أضف أول مندوب من النموذج أعلاه.</div>'}</div>`;
+    document.getElementById('courierForm').onsubmit = e => {
+      e.preventDefault();
+      let d = Object.fromEntries(new FormData(e.target));
+      if(ed){
+        couriers = couriers.map(cr=>cr.id===ed.id?{...cr,...d}:cr);
+        editingCourierId = null;
+        toast('تم تحديث بيانات المندوب');
+      } else {
+        couriers.unshift({id:'CR-'+String(Date.now()).slice(-6),...d});
+        toast('تمت إضافة المندوب بنجاح');
+      }
+      saveCouriers();
+      render('couriers');
+    };
+  }
+  else if(page==='carriers'){
+    c.innerHTML = `<div class="panel"><div class="panel-head"><h3>بوابة شركات الشحن وإعدادات الـ API</h3><span class="muted">قم بإدخال بيانات الربط لكل مزود</span></div>
+    ${['iMile','OTO','Treek'].map(carrier => {
+      let cfg = carrierConfigs[carrier]||{};
+      return `<form onsubmit="saveCarrierSettings(this,'${carrier}'); return false;" style="background:#fff;border:1px solid #ddd;padding:16px;border-radius:8px;margin-bottom:12px">
+        <h4 style="margin-top:0">${carrier}</h4>
+        <div class="fields">
+          <div class="field"><label>رابط الـ API (Endpoint)</label><input name="endpoint" value="${cfg.endpoint||''}" placeholder="https://api...com"></div>
+          <div class="field"><label>المفتاح السري (API Key)</label><input type="password" name="apiKey" value="${cfg.apiKey||''}" placeholder="*******"></div>
+          <div class="field"><label>رقم العميل / الحساب (Client ID)</label><input name="clientId" value="${cfg.clientId||''}"></div>
+        </div>
+        <button type="submit" class="btn primary" style="margin-top:10px">حفظ بيانات الربط لـ ${carrier}</button>
+      </form>`;
+    }).join('')}
+    </div>`;
+  }
+  else if(page==='branches'){
+    c.innerHTML = `<div class="panel"><div class="panel-head"><h3>الفروع والمستودعات</h3><button class="btn primary" onclick="toast('سيتم تفعيل إضافة الفروع عند ربط قاعدة البيانات')">＋ إضافة فرع</button></div><div class="branch-list">${[['الفرع الرئيسي - الرياض','فرع رئيسي'],['فرع جدة','فرع'],['فرع الدمام','فرع'],['مستودع الرياض','مستودع']].map(x=>`<div class="branch"><b>${x[0]}</b><p>${x[1]} · مثال توضيحي للهيكل</p><span class="status green">ضمن الهيكل المقترح</span></div>`).join('')}</div></div>`;
+  }
+  else if(page==='users'){
+    c.innerHTML = `<div class="panel"><div class="panel-head"><h3>المستخدمون والصلاحيات</h3><button class="btn primary" onclick="toast('إضافة المستخدمين ستفعل بعد بناء نظام الحسابات')">＋ إضافة مستخدم</button></div><div class="empty">الأدوار المقترحة: مدير عام، مدير فرع، موظف شحن، مسؤول مستودع، مندوب.</div></div>`;
+  }
+  else if(page==='reports'){
+    c.innerHTML = `<div class="panel"><h3>التقارير والإحصائيات</h3><div class="empty">تقارير الطلبات والتسليم وأداء الفروع والمناديب ستظهر بعد ربط قاعدة البيانات.</div></div>`;
+  }
+  else {
+    c.innerHTML = `<div class="panel"><h3>إعدادات النظام</h3><p class="muted">تخصيص الهوية واللغة والربط.</p></div>`;
+  }
+}
+
+function saveCarrierSettings(form, carrier){
+  let d = Object.fromEntries(new FormData(form));
+  carrierConfigs[carrier] = d;
+  saveCarrierConfigs();
+  toast('تم حفظ إعدادات الـ API لـ ' + carrier);
+}
+
+function ordersTable(list){
+  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${o.id}</td><td>${o.customer}</td><td>${o.phone}</td><td>${o.city||'—'}</td><td>${o.district||'—'}</td><td>${o.street||'—'}</td><td>${o.courierName||o.carrier}</td><td><span class="status blue">${o.status}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${o.id}')">🖨️ بوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${o.id}')">واتساب</button></td></tr>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
