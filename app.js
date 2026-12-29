@@ -1,6 +1,7 @@
 const titles={
   dashboard:"لوحة التحكم",
   "new-orders":"الطلبات الجديدة",
+  "in-transit":"قيد التوصيل",
   orders:"جميع الطلبات",
   create:"إنشاء طلب شحن",
   couriers:"المناديب",
@@ -19,6 +20,50 @@ let editingCourierId = null;
 function saveOrders(){ localStorage.setItem('dm_orders', JSON.stringify(orders)); }
 function saveCouriers(){ localStorage.setItem('dm_couriers', JSON.stringify(couriers)); }
 function saveCarrierConfigs(){ localStorage.setItem('dm_carrier_configs', JSON.stringify(carrierConfigs)); }
+
+function escapeItemHtml(v){ return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function money(v){ return Number(v).toFixed(2); }
+function orderItems(o){
+  if(Array.isArray(o.items)) return o.items;
+  return o.item ? [{name:o.item,quantity:Number(o.qty||o.pieces||1),unitPrice:null}] : [];
+}
+function summarizeItems(items){
+  return {pieces:items.reduce((n,i)=>n+i.quantity,0),subtotal:items.reduce((n,i)=>n+Math.round(i.unitPrice*100)*i.quantity,0)/100};
+}
+function itemRow(){
+  return '<div class="item-row fields" style="border:1px solid #e2e8f0;border-radius:8px;padding:10px;margin-bottom:8px;align-items:end"><div class="field span2"><label>اسم الصنف *</label><input data-item-name required placeholder="اسم المنتج أو الخيار"></div><div class="field"><label>الكمية *</label><input data-item-quantity required type="number" min="1" step="1" value="1"></div><div class="field"><label>سعر الوحدة (ر.س) *</label><input data-item-price required type="number" min="0" step="0.01" placeholder="0.00"></div><div class="field"><label>إجمالي الصنف (ر.س)</label><output data-line-total>0.00</output></div><div class="field"><button type="button" class="btn secondary" onclick="removeItemRow(this)">حذف الصنف</button></div></div>';
+}
+function readItemRows(){
+  return Array.from(document.querySelectorAll('#itemRows .item-row'),r=>({
+    name:r.querySelector('[data-item-name]').value.trim(),
+    quantity:Number(r.querySelector('[data-item-quantity]').value),
+    unitPrice:Number(r.querySelector('[data-item-price]').value)
+  }));
+}
+function validItems(items){return items.length>0 && items.every(i=>i.name && Number.isSafeInteger(i.quantity) && i.quantity>0 && Number.isFinite(i.unitPrice) && i.unitPrice>=0);}
+function updateItemTotals(force=false){
+  const rows=document.querySelectorAll('#itemRows .item-row');
+  const items=readItemRows();
+  rows.forEach((r,i)=>{const it=items[i];r.querySelector('[data-line-total]').textContent=money(Math.round((it.unitPrice||0)*100)*(it.quantity||0)/100);});
+  const total=summarizeItems(items).subtotal;
+  document.getElementById('itemsSubtotal').textContent=money(total);
+  const value=document.querySelector('#orderForm [name="value"]');
+  if(force) delete value.dataset.manual;
+  if(!value.dataset.manual) value.value=money(total);
+}
+function addItemRow(){
+  document.getElementById('itemRows').insertAdjacentHTML('beforeend',itemRow());
+  updateItemTotals();
+}
+function removeItemRow(button){
+  const rows=document.querySelectorAll('#itemRows .item-row');
+  if(rows.length<=1){toast('يجب أن يحتوي الطلب على صنف واحد على الأقل');return;}
+  button.closest('.item-row').remove();updateItemTotals();
+}
+function orderItemsHtml(o,showPrice=true){
+  const items=orderItems(o);
+  return items.length?items.map(i=>escapeItemHtml(i.name)+' × '+escapeItemHtml(i.quantity)+(showPrice&&i.unitPrice!=null?' — '+money(i.unitPrice)+' ر.س/وحدة':'')).join('<br>'):'—';
+}
 
 function normalizePhone(p){
   let d = String(p||'').replace(/\D/g,'');
@@ -60,7 +105,7 @@ function sendWhatsApp(id){
     let c = couriers.find(x=>x.id===o.courierId);
     if(c) phone = normalizePhone(c.phone);
   }
-  let txt = `*طلب توصيل جديد - دخون المراد*\nرقم الطلب: ${o.id}\nالعميل: ${o.customer}\nالجوال: ${o.phone}\nالمدينة: ${o.city||'—'}\nالحي: ${o.district||'—'}\nالشارع: ${o.street||'—'}\nالعنوان/الرابط: ${o.address||'—'}\nالفرع: ${o.branch}\nعدد القطع: ${o.pieces}\nملاحظات: ${o.notes||'لا توجد'}`;
+  let txt = `*طلب توصيل جديد - دخون المراد*\nرقم الطلب: ${o.id}\nالعميل: ${o.customer}\nالجوال: ${o.phone}\nالمدينة: ${o.city||'—'}\nالحي: ${o.district||'—'}\nالشارع: ${o.street||'—'}\nالعنوان/الرابط: ${o.address||'—'}\nالفرع: ${o.branch}\nعدد القطع: ${o.pieces}\nالأصناف: ${orderItems(o).map(i=>i.name+' × '+i.quantity).join('، ')||'—'}\nملاحظات: ${o.notes||'لا توجد'}`;
   let url = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(txt)}` : `https://wa.me/?text=${encodeURIComponent(txt)}`;
   window.open(url,'_blank');
 }
@@ -89,6 +134,7 @@ function printWaybill(id){
   <div class="row"><b>طريقة التوصيل:</b><span>${o.carrier}</span></div>
   <div class="row"><b>المندوب:</b><span>${o.courierName||'—'}</span></div>
   <div class="row"><b>عدد القطع:</b><span>${o.pieces}</span></div>
+  <div class="row"><b>الأصناف:</b><span>${orderItemsHtml(o,false)}</span></div>
   <div class="notes"><b>ملاحظات:</b> ${o.notes||'لا توجد ملاحظات'}</div>
   <div class="no-print" style="text-align:center;margin-top:16px"><button onclick="window.print()" style="padding:10px 24px;font-size:15px;cursor:pointer">🖨️ طباعة / حفظ PDF</button></div>
   </div></body></html>`);
@@ -112,7 +158,7 @@ function render(page){
   let c = document.getElementById('content');
 
   if(page==='dashboard'){
-    c.innerHTML = `<div class="welcome"><div><div class="gold">أهلاً بك في توصيل دخون المراد</div><h3>إدارة عملياتك اللوجستية من مكان واحد</h3><p>تابع الطلبات والفروع والمناديب وشركات الشحن.</p></div><div class="gold">لوحة المدير العام</div></div><div class="grid">${[['الطلبات الجديدة',orders.filter(x=>x.status==='جديد').length,'✚'],['قيد التوصيل',orders.filter(x=>x.status==='قيد التوصيل').length,'⇢'],['المناديب المسجلون',couriers.length,'✓'],['الفروع النشطة','—','⌖']].map(x=>`<div class="stat"><span class="stat-icon">${x[2]}</span><div class="label">${x[0]}</div><strong>${x[1]}</strong><small>ملخص تشغيلي</small></div>`).join('')}</div><div class="panel"><div class="panel-head"><h3>آخر الطلبات</h3><button class="btn secondary" onclick="render('create')">إنشاء طلب جديد</button></div>${orders.length?ordersTable(orders):'<div class="empty">لا توجد طلبات بعد. ابدأ بإنشاء أول طلب شحن.</div>'}</div>`;
+    c.innerHTML = `<div class="welcome"><div><div class="gold">أهلاً بك في توصيل دخون المراد</div><h3>إدارة عملياتك اللوجستية من مكان واحد</h3><p>تابع الطلبات والفروع والمناديب وشركات الشحن.</p></div><div class="gold">لوحة المدير العام</div></div><div class="grid">${[['الطلبات الجديدة',orders.filter(x=>x.status==='جديد').length,'✚','new-orders'],['قيد التوصيل',orders.filter(x=>x.status==='قيد التوصيل').length,'⇢','in-transit'],['المناديب المسجلون',couriers.length,'✓','couriers'],['الفروع النشطة','—','⌖','branches']].map(x=>`<button type="button" class="stat" style="text-align:right;cursor:pointer;font:inherit;color:inherit" onclick="render(\'${x[3]}\')"><span class="stat-icon">${x[2]}</span><div class="label">${x[0]}</div><strong>${x[1]}</strong><small>عرض التفاصيل</small></button>`).join('')}</div><div class="panel"><div class="panel-head"><h3>آخر الطلبات</h3><button class="btn secondary" onclick="render('create')">إنشاء طلب جديد</button></div>${orders.length?ordersTable(orders):'<div class="empty">لا توجد طلبات بعد. ابدأ بإنشاء أول طلب شحن.</div>'}</div>`;
   }
   else if(page==='create'){
     let courierOptions = couriers.map(cr=>`<option value="${cr.id}">${cr.name} (${cr.phone})${cr.area?' - '+cr.area:''}</option>`).join('');
@@ -135,10 +181,9 @@ function render(page){
       <h4 style="margin:0 0 12px 0;padding-bottom:8px;border-bottom:1px solid #e2e8f0;color:#c0a062;">الخطوة 2: معلومات الطلب والمنتجات</h4>
       <div class="fields">
         <div class="field"><label>رقم الطلب (تلقائي)</label><input name="orderNum" readonly value="DM-${String(Date.now()).slice(-6)}"></div>
-        <div class="field"><label>قيمة الطلب (ر.س)</label><input name="value" type="number" step="0.01" value="0.00"></div>
+        <div class="field"><label>قيمة الطلب النهائية (ر.س)</label><input name="value" type="number" min="0" required step="0.01" value="0.00"><small class="muted">تُحسب تلقائياً ويمكن تعديلها للشحن والخصومات.</small></div>
         <div class="field"><label>طريقة الدفع</label><select name="payMethod"><option>دفع إلكتروني</option><option>الدفع عند الاستلام</option></select></div>
-        <div class="field"><label>اسم الصنف</label><input name="item" placeholder="اسم المنتج"></div>
-        <div class="field"><label>الكمية</label><input name="qty" type="number" min="1" value="1"></div>
+        <div class="field span2"><label>الأصناف</label><div id="itemRows">${itemRow()}</div><button type="button" class="btn secondary" onclick="addItemRow()">＋ إضافة صنف</button><p><b>إجمالي الأصناف: <output id="itemsSubtotal">0.00</output> ر.س</b> <button type="button" class="btn secondary" onclick="updateItemTotals(true)">مطابقة قيمة الطلب بالإجمالي</button></p></div>
         <div class="field span2"><label>ملاحظات الشحنة</label><textarea name="notes" placeholder="تعليمات إضافية للتوصيل"></textarea></div>
       </div>
     </div>
@@ -159,14 +204,23 @@ function render(page){
     <div class="fields span2 actions"><button class="btn primary">حفظ الطلب</button><button type="button" class="btn secondary" onclick="render('dashboard')">إلغاء</button></div>
     
     </form></div>`;
-    document.getElementById('orderForm').onsubmit = e => {
+    const orderForm=document.getElementById('orderForm');
+    document.getElementById('itemRows').addEventListener('input',()=>updateItemTotals());
+    orderForm.elements.value.addEventListener('input',e=>e.target.dataset.manual='1');
+    updateItemTotals();
+    orderForm.onsubmit = e => {
       e.preventDefault();
       let d = Object.fromEntries(new FormData(e.target));
+      const items=readItemRows();
+      if(!validItems(items)){toast('راجع أسماء الأصناف والكميات والأسعار');return;}
+      const totals=summarizeItems(items);
       let selected = couriers.find(cr=>cr.id===d.courierId);
       orders.unshift({
         id: d.orderNum,
         ...d,
-        pieces: d.qty,
+        items,
+        itemsSubtotal: totals.subtotal,
+        pieces: totals.pieces,
         courierName: selected ? selected.name : '',
         courierPhone: selected ? selected.phone : '',
         status: 'جديد'
@@ -176,8 +230,8 @@ function render(page){
       render('dashboard');
     };
   }
-  else if(page==='orders'||page==='new-orders'){
-    let list = page==='new-orders'?orders.filter(x=>x.status==='جديد'):orders;
+  else if(page==='orders'||page==='new-orders'||page==='in-transit'){
+    let list = page==='new-orders'?orders.filter(x=>x.status==='جديد'):page==='in-transit'?orders.filter(x=>x.status==='قيد التوصيل'):orders;
     c.innerHTML = `<div class="panel"><div class="panel-head"><h3>${titles[page]}</h3><button class="btn primary" onclick="render('create')">＋ إنشاء طلب</button></div>${list.length?ordersTable(list):'<div class="empty">لا توجد طلبات للعرض حالياً.</div>'}</div>`;
   }
   else if(page==='couriers'){
@@ -237,5 +291,5 @@ function saveCarrierSettings(form, carrier){
 }
 
 function ordersTable(list){
-  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${o.id}</td><td>${o.customer}</td><td>${o.phone}</td><td>${o.city||'—'}</td><td>${o.district||'—'}</td><td>${o.street||'—'}</td><td>${o.courierName||o.carrier}</td><td><span class="status blue">${o.status}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${o.id}')">🖨️ بوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${o.id}')">واتساب</button></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${o.id}</td><td>${o.customer}</td><td>${o.phone}</td><td>${o.city||'—'}</td><td>${o.district||'—'}</td><td>${o.street||'—'}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${o.courierName||o.carrier}</td><td><span class="status blue">${o.status}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${o.id}')">🖨️ بوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${o.id}')">واتساب</button></td></tr>`).join('')}</tbody></table></div>`;
 }
