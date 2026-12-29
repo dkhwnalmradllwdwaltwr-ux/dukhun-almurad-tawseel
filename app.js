@@ -152,7 +152,56 @@ function deleteCourier(id){
   render('couriers');
 }
 
-function render(page){
+function customerHistory(){
+  const customers=new Map();
+  for(const order of orders){
+    const key=normalizePhone(order.phone);
+    if(key && !customers.has(key))customers.set(key,order);
+  }
+  return Array.from(customers.values());
+}
+function newOrderNumber(){
+  let id;
+  do{id='DM-'+Date.now().toString(36).toUpperCase()+'-'+Math.random().toString(36).slice(2,6).toUpperCase();}
+  while(orders.some(o=>o.id===id));
+  return id;
+}
+function fillOrderFields(form,order,fields){
+  for(const name of fields){
+    const input=form.elements.namedItem(name);
+    if(input && order[name]!=null){
+      if(input.tagName!=='SELECT'||Array.from(input.options).some(o=>o.value===String(order[name])))input.value=String(order[name]);
+    }
+  }
+}
+const customerFields=['customer','phone','street','address','mapLink','city','district'];
+function selectPreviousCustomer(index){
+  if(index==='')return;
+  const order=customerHistory()[Number(index)];
+  if(order)fillOrderFields(document.getElementById('orderForm'),order,customerFields);
+}
+function repeatOrder(index){
+  const original=orders[index];if(original)render('create',original);
+}
+function prefillRepeatOrder(form,original){
+  fillOrderFields(form,original,[...customerFields,'payMethod','branch','carrier','courierId','length','width','height','weight','notes']);
+  const items=orderItems(original);
+  const container=document.getElementById('itemRows');
+  container.innerHTML=Array.from({length:Math.max(1,items.length)},()=>itemRow()).join('');
+  container.querySelectorAll('.item-row').forEach((row,index)=>{
+    const item=items[index];if(!item)return;
+    row.querySelector('[data-item-name]').value=item.name||'';
+    row.querySelector('[data-item-quantity]').value=item.quantity||1;
+    row.querySelector('[data-item-price]').value=item.unitPrice==null?'':item.unitPrice;
+  });
+  updateItemTotals(true);
+  if(original.value!=null && original.value!=='' && Number.isFinite(Number(original.value))){
+    const value=form.elements.namedItem('value');
+    value.value=money(original.value);value.dataset.manual='1';
+  }
+  document.getElementById('repeatNotice').textContent='تم نسخ بيانات الطلب '+original.id+'؛ راجع الأصناف وطريقة الدفع وقيمة الطلب ثم احفظ لإنشاء شحنة مستقلة.';
+}
+function render(page,repeatSource=null){
   document.getElementById('page-title').textContent = titles[page];
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
   let c = document.getElementById('content');
@@ -162,11 +211,12 @@ function render(page){
   }
   else if(page==='create'){
     let courierOptions = couriers.map(cr=>`<option value="${cr.id}">${cr.name} (${cr.phone})${cr.area?' - '+cr.area:''}</option>`).join('');
-    c.innerHTML = `<div class="form-card"><h3>إنشاء طلب شحن جديد</h3><p class="muted">قم بتعبئة بيانات المستلم ومواصفات الشحنة لإصدار الطلب.</p><form id="orderForm" style="display:flex;flex-direction:column;gap:20px;">
+    c.innerHTML = `<div class="form-card"><h3>إنشاء طلب شحن جديد</h3><p class="muted" id="repeatNotice">قم بتعبئة بيانات المستلم ومواصفات الشحنة لإصدار الطلب.</p><form id="orderForm" style="display:flex;flex-direction:column;gap:20px;">
     
     <div style="background:#fdfdfd;padding:16px;border:1px solid #e2e8f0;border-radius:8px;">
       <h4 style="margin:0 0 12px 0;padding-bottom:8px;border-bottom:1px solid #e2e8f0;color:#c0a062;">الخطوة 1: بيانات المستلم</h4>
       <div class="fields">
+        <div class="field span2"><label>اختيار عميل سابق (اختياري)</label><select onchange="selectPreviousCustomer(this.value)"><option value="">عميل جديد / إدخال يدوي</option>${customerHistory().map((o,i)=>`<option value="${i}">${escapeItemHtml(o.customer||"عميل")} — ${escapeItemHtml(o.phone)}</option>`).join("")}</select><small class="muted">يتم حفظ بيانات العملاء تلقائياً من الطلبات السابقة.</small></div>
         <div class="field"><label>اسم العميل *</label><input name="customer" required></div>
         <div class="field"><label>رقم الجوال *</label><input name="phone" required placeholder="05xxxxxxxx"></div>
         <div class="field span2"><label>العنوان التفصيلي</label><input name="street" placeholder="اسم الشارع أو رقم المبنى"></div>
@@ -180,7 +230,7 @@ function render(page){
     <div style="background:#fdfdfd;padding:16px;border:1px solid #e2e8f0;border-radius:8px;">
       <h4 style="margin:0 0 12px 0;padding-bottom:8px;border-bottom:1px solid #e2e8f0;color:#c0a062;">الخطوة 2: معلومات الطلب والمنتجات</h4>
       <div class="fields">
-        <div class="field"><label>رقم الطلب (تلقائي)</label><input name="orderNum" readonly value="DM-${String(Date.now()).slice(-6)}"></div>
+        <div class="field"><label>رقم الطلب (تلقائي)</label><input name="orderNum" readonly value="${newOrderNumber()}"></div>
         <div class="field"><label>قيمة الطلب النهائية (ر.س)</label><input name="value" type="number" min="0" required step="0.01" value="0.00"><small class="muted">تُحسب تلقائياً ويمكن تعديلها للشحن والخصومات.</small></div>
         <div class="field"><label>طريقة الدفع</label><select name="payMethod"><option>دفع إلكتروني</option><option>الدفع عند الاستلام</option></select></div>
         <div class="field span2"><label>الأصناف</label><div id="itemRows">${itemRow()}</div><button type="button" class="btn secondary" onclick="addItemRow()">＋ إضافة صنف</button><p><b>إجمالي الأصناف: <output id="itemsSubtotal">0.00</output> ر.س</b> <button type="button" class="btn secondary" onclick="updateItemTotals(true)">مطابقة قيمة الطلب بالإجمالي</button></p></div>
@@ -208,6 +258,7 @@ function render(page){
     document.getElementById('itemRows').addEventListener('input',()=>updateItemTotals());
     orderForm.elements.value.addEventListener('input',e=>e.target.dataset.manual='1');
     updateItemTotals();
+    if(repeatSource)prefillRepeatOrder(orderForm,repeatSource);
     orderForm.onsubmit = e => {
       e.preventDefault();
       let d = Object.fromEntries(new FormData(e.target));
@@ -216,8 +267,8 @@ function render(page){
       const totals=summarizeItems(items);
       let selected = couriers.find(cr=>cr.id===d.courierId);
       orders.unshift({
-        id: d.orderNum,
         ...d,
+        id: orders.some(o=>o.id===d.orderNum)?newOrderNumber():d.orderNum,
         items,
         itemsSubtotal: totals.subtotal,
         pieces: totals.pieces,
@@ -291,5 +342,5 @@ function saveCarrierSettings(form, carrier){
 }
 
 function ordersTable(list){
-  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${o.id}</td><td>${o.customer}</td><td>${o.phone}</td><td>${o.city||'—'}</td><td>${o.district||'—'}</td><td>${o.street||'—'}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${o.courierName||o.carrier}</td><td><span class="status blue">${o.status}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${o.id}')">🖨️ بوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${o.id}')">واتساب</button></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${o.id}</td><td>${o.customer}</td><td>${o.phone}</td><td>${o.city||'—'}</td><td>${o.district||'—'}</td><td>${o.street||'—'}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${o.courierName||o.carrier}</td><td><span class="status blue">${o.status}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="repeatOrder(${orders.indexOf(o)})">تكرار الطلب</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${o.id}')">🖨️ بوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${o.id}')">واتساب</button></td></tr>`).join('')}</tbody></table></div>`;
 }
