@@ -1,6 +1,6 @@
 'use strict';
 // Vercel serverless API. Database access follows the signed-in manager's JWT and RLS.
-const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings']);
+const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings','courier_link']);
 const adminActions = new Set(['save_branch','delete_branch','save_user','delete_user']);
 function fail(status, message) { const e = new Error(message); e.status=status; throw e; }
 function clean(value,max=200,required=false){
@@ -50,7 +50,7 @@ async function request(cfg,path,key,token,body,method){
     if(path.startsWith('/auth/v1/recover'))fail(502,'تعذر إرسال رابط الاسترجاع حالياً، حاول لاحقاً');
     if(path==='/auth/v1/user'&&method==='PUT')fail(401,'رابط الاسترجاع غير صالح أو منتهٍ، اطلب رابطاً جديداً');
     if(path.startsWith('/auth/'))fail(401,'بيانات الدخول غير صحيحة أو انتهت الجلسة');
-    if(r.status===401||r.status===403)fail(403,'غير مصرح');if(r.status===409)fail(409,'البيانات موجودة مسبقاً');fail(502,'تعذر تنفيذ العملية في قاعدة البيانات');
+    if(path.includes('delivery_courier'))fail(r.status===404?502:400,'رابط البوليصة غير صالح أو منتهٍ، أو يلزم تنفيذ ملف SQL الخاص ببوليصة المندوب');if(r.status===401||r.status===403)fail(403,'غير مصرح');if(r.status===409)fail(409,'البيانات موجودة مسبقاً');fail(502,'تعذر تنفيذ العملية في قاعدة البيانات');
   }
   const text=await r.text();return text?JSON.parse(text):{};
 }
@@ -65,14 +65,19 @@ async function getAccess(cfg, token, userId){
 }
 const roleActions={
   admin:null,
-  branch_manager:new Set(['snapshot','create_order','save_courier','disable_courier']),
-  shipping_staff:new Set(['snapshot','create_order']),
+  branch_manager:new Set(['snapshot','create_order','save_courier','disable_courier','courier_link']),
+  shipping_staff:new Set(['snapshot','create_order','courier_link']),
   warehouse:new Set(['snapshot']),
   courier:new Set(['snapshot'])
 };
 async function snapshotWithUsers(cfg, token, userId){
   const access=await getAccess(cfg,token,userId);
   const snapshot=await rpc(cfg,token,userId,'snapshot',{});
+  try{
+    const latest=await request(cfg,'/rest/v1/rpc/delivery_courier_statuses',cfg.publishable,token,{actor:userId});
+    const byId=new Map((latest.statuses||[]).map(x=>[x.id,x]));
+    for(const order of snapshot.orders||[]){const st=byId.get(order.id);if(st){order.status=st.status;order.status_at=st.status_at;}}
+  }catch(e){/* رابط البوليصة غير مفعّل في قاعدة البيانات بعد */}
   snapshot.profile=access;
   if(access.role==='admin'){
     try{const admin=await rpcAdmin(cfg,token,userId,'list_users',{});snapshot.users=admin.users||[];}
@@ -120,6 +125,14 @@ module.exports=async function handler(req,res){
       await request(cfg,'/auth/v1/user',cfg.publishable,token,{password},'PUT');
       return res.status(200).json({ok:true,message:'تم تغيير كلمة المرور، سجل الدخول الآن'});
     }
+    if(action==='courier_waybill'||action==='courier_status'){
+      const token=clean(payload.token,64,true);
+      if(!/^[a-f0-9]{64}$/.test(token))fail(400,'رابط البوليصة غير صالح');
+      if(action==='courier_waybill')return res.status(200).json(await request(cfg,'/rest/v1/rpc/delivery_courier_waybill',cfg.publishable,null,{p_token:token}));
+      const status=clean(payload.status,30,true);
+      if(!['تم استلامه','تم تسليمه','تم رفضه'].includes(status))fail(400,'حالة غير صالحة');
+      return res.status(200).json(await request(cfg,'/rest/v1/rpc/delivery_courier_set_status',cfg.publishable,null,{p_token:token,p_status:status}));
+    }
     if(!actions.has(action))fail(400,'العملية غير متاحة');
     const token=getCookie(req);if(!token)fail(401,'سجل الدخول أولاً');
     const user=await request(cfg,'/auth/v1/user',cfg.publishable,token);
@@ -127,6 +140,13 @@ module.exports=async function handler(req,res){
     const allowed=roleActions[access.role];
     if(allowed&&!allowed.has(action))fail(403,'صلاحيتك لا تسمح بهذه العملية');
     if(action==='snapshot')return res.status(200).json(await snapshotWithUsers(cfg,token,user.id));
+    if(action==='courier_link'){
+      const order=payload.order;
+      if(!order||typeof order!=='object'||Array.isArray(order)||typeof order.id!=='string'||!order.id)fail(400,'بيانات الطلب ناقصة');
+      const result=await request(cfg,'/rest/v1/rpc/delivery_courier_link_create',cfg.publishable,token,{actor:user.id,p_order_id:order.id,p_order_data:order});
+      if(!result.token)fail(502,'تعذر إنشاء رابط البوليصة');
+      return res.status(200).json({ok:true,url:origin+'/?waybill='+result.token});
+    }
     const cleanPayload=validate(action,payload);
     const result=adminActions.has(action)?await rpcAdmin(cfg,token,user.id,action,cleanPayload):await rpc(cfg,token,user.id,action,cleanPayload);
     return res.status(200).json(result);
