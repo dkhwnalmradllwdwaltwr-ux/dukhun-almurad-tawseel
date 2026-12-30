@@ -53,7 +53,7 @@ const EN={
 "التقارير والإحصائيات":"Reports & statistics","تم الحفظ في قاعدة البيانات":"Saved to database",
 "إنشاء طلب شحن جديد":"Create new shipment","حفظ الطلب":"Save order","إضافة صنف":"Add item","＋ إضافة صنف":"＋ Add item","حذف الصنف":"Remove item",
 "اسم الصنف *":"Item name *","الكمية *":"Quantity *","سعر الوحدة (ر.س) *":"Unit price (SAR) *","إجمالي الصنف (ر.س)":"Line total (SAR)",
-"ر.س":"SAR","ر.س/وحدة":"SAR/unit"
+"ر.س":"SAR","ر.س/وحدة":"SAR/unit","رابط البوليصة":"Waybill link","تم استلامه":"Received","تم تسليمه":"Delivered","تم رفضه":"Rejected","بوليصة توصيل":"Delivery waybill"
 };
 function tr(text){
   if(lang!=='en'||typeof text!=='string')return text;
@@ -205,7 +205,16 @@ function toast(msg){
   setTimeout(()=>t.style.display='none',2600);
 }
 
-function sendWhatsApp(id){
+async function courierWaybillUrl(o){
+  const data=await api('courier_link',{order:o});
+  return data.url;
+}
+async function copyWaybillLink(id){
+  const o=orders.find(x=>x.id===id);if(!o)return;
+  try{const url=await courierWaybillUrl(o);await navigator.clipboard.writeText(url);toast('تم نسخ رابط البوليصة كاملاً');}
+  catch(e){toast(e.message);}
+}
+async function sendWhatsApp(id){
   let o = orders.find(x=>x.id===id);
   if(!o) return;
   let phone = o.courierPhone ? normalizePhone(o.courierPhone) : '';
@@ -213,10 +222,71 @@ function sendWhatsApp(id){
     let c = couriers.find(x=>x.id===o.courierId);
     if(c) phone = normalizePhone(c.phone);
   }
-  let txt = `*طلب توصيل جديد - دخون المراد*\nرقم الطلب: ${o.id}\nالعميل: ${o.customer}\nالجوال: ${o.phone}\nالمدينة: ${o.city||'—'}\nالحي: ${o.district||'—'}\nالشارع: ${o.street||'—'}\nالعنوان/الرابط: ${o.address||'—'}\nالفرع: ${o.branch}\nعدد القطع: ${o.pieces}\nالأصناف: ${orderItems(o).map(i=>i.name+' × '+i.quantity).join('، ')||'—'}\nملاحظات: ${o.notes||'لا توجد'}`;
+  let link='';
+  try{link=await courierWaybillUrl(o);}
+  catch(e){toast(e.message);return;}
+  let txt = `*طلب توصيل جديد - دخون المراد*\nرقم الطلب: ${o.id}\nالعميل: ${o.customer}\nالجوال: ${o.phone}\nالمدينة: ${o.city||'—'}\nالحي: ${o.district||'—'}\nالشارع: ${o.street||'—'}\nالعنوان المختصر: ${o.address||'—'}\nرابط الموقع: ${o.mapLink||'—'}\nالفرع: ${o.branch}\nعدد الطرود: ${o.parcels||1}\nعدد القطع: ${o.pieces}\nالأصناف: ${orderItems(o).map(i=>i.name+' × '+i.quantity).join('، ')||'—'}\nقيمة الطلب: ${o.value??'—'} ر.س\nطريقة الدفع: ${o.payMethod||'—'}\nملاحظات: ${o.notes||'لا توجد'}\n\n*رابط البوليصة كاملة (افتحه وأشّر الاستلام ثم التسليم أو الرفض):*\n${link}`;
   let url = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(txt)}` : `https://wa.me/?text=${encodeURIComponent(txt)}`;
   window.open(url,'_blank');
 }
+
+// ===== صفحة بوليصة المندوب (رابط خاص دون تسجيل دخول) =====
+let courierToken='';
+function wbRow(label,value){return `<div class="wb-row"><b>${label}</b><span>${escapeItemHtml(value||'—')}</span></div>`;}
+function renderCourierWaybill(order){
+  orders=[order];
+  const status=order.status||'جديد';
+  const closed=status==='تم تسليمه'||status==='تم رفضه';
+  const received=status==='تم استلامه';
+  document.getElementById('courier-waybill').innerHTML=`<div class="waybill-card">
+    <img class="wb-logo" src="dukhoun-logo.png" alt="شعار دخون المراد">
+    <h1>بوليصة توصيل - دخون المراد</h1>
+    <div class="wb-status">حالة الطلب: ${escapeItemHtml(status)}</div>
+    <div class="wb-rows">
+      ${wbRow('رقم الطلب',order.id)}${wbRow('العميل',order.customer)}${wbRow('جوال العميل',order.phone)}
+      ${wbRow('المدينة',order.city)}${wbRow('الحي',order.district)}${wbRow('الشارع / العنوان التفصيلي',order.street)}
+      ${wbRow('رمز العنوان المختصر',order.address)}${wbRow('الفرع',order.branch)}${wbRow('المندوب',order.courierName)}
+      ${wbRow('عدد الطرود',String(order.parcels||1))}${wbRow('عدد القطع',String(order.pieces??'—'))}
+      ${wbRow('الأصناف',orderItems(order).map(i=>i.name+' × '+i.quantity).join('، '))}
+      ${wbRow('قيمة الطلب',(order.value??'—')+' ر.س')}${wbRow('طريقة الدفع',order.payMethod)}${wbRow('ملاحظات',order.notes||'لا توجد')}
+    </div>
+    <div class="wb-links">
+      ${order.phone?`<a class="btn secondary" href="tel:${escapeItemHtml(order.phone)}">اتصال بالعميل</a>`:''}
+      ${order.mapLink?`<a class="btn secondary" target="_blank" rel="noopener" href="${escapeItemHtml(order.mapLink)}">فتح موقع العميل</a>`:''}
+      <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(order.id)}','thermal')">تنزيل PDF 10×15</button>
+      <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(order.id)}','a4')">تنزيل PDF A4</button>
+    </div>
+    <div class="wb-actions">
+      <button type="button" class="btn primary" ${received||closed?'disabled':''} onclick="courierSetStatus('تم استلامه')">تم استلامه</button>
+      <button type="button" class="btn wb-delivered" ${received?'':'disabled'} onclick="courierSetStatus('تم تسليمه')">تم تسليمه</button>
+      <button type="button" class="btn wb-rejected" ${received?'':'disabled'} onclick="courierSetStatus('تم رفضه')">تم رفضه</button>
+    </div>
+    <p class="muted" style="text-align:center">${closed?'أُغلق هذا الطلب، شكراً لك.':received?'بعد التسليم أو الرفض أشّر الحالة هنا وستظهر عند المدير.':'عند استلام الطلب من الفرع اضغط «تم استلامه».'}</p>
+  </div>`;
+  translatePage();
+}
+async function courierSetStatus(status){
+  try{
+    const data=await api('courier_status',{token:courierToken,status});
+    const order=orders[0];order.status=data.status;
+    renderCourierWaybill(order);toast('تم تأشير: '+status);
+  }catch(e){toast(e.message);}
+}
+(async function initCourierWaybill(){
+  const token=new URLSearchParams(location.search).get('waybill');
+  if(!token)return;
+  courierToken=token;
+  document.getElementById('login').classList.add('hidden');
+  document.getElementById('app').classList.add('hidden');
+  const wrap=document.getElementById('courier-waybill');wrap.classList.remove('hidden');
+  wrap.innerHTML='<div class="waybill-card"><h1>بوليصة توصيل - دخون المراد</h1><p class="muted" style="text-align:center">جارٍ تحميل البوليصة…</p></div>';
+  try{
+    const data=await api('courier_waybill',{token});
+    renderCourierWaybill(data.order);
+  }catch(e){
+    wrap.innerHTML=`<div class="waybill-card"><h1>بوليصة توصيل - دخون المراد</h1><p class="muted" style="text-align:center">${escapeItemHtml(e.message)}</p></div>`;
+  }
+})();
 
 function printWaybill(id){downloadLocalWaybill(id,'thermal');}
 function editCourier(id){ editingCourierId=id; render('couriers'); }
@@ -281,7 +351,7 @@ function renderPage(page,repeatSource=null){
   let c = document.getElementById('content');
 
   if(page==='dashboard'){
-    c.innerHTML = `<div class="welcome"><div><div class="gold">أهلاً بك في توصيل دخون المراد</div><h3>إدارة عملياتك اللوجستية من مكان واحد</h3><p>تابع الطلبات والفروع والمناديب وشركات الشحن.</p></div><button class="btn secondary" type="button" onclick="render(\'settings\')">إعدادات المدير العام</button></div><div class="grid">${[['الطلبات الجديدة',orders.filter(x=>x.status==='جديد').length,'✚','new-orders'],['قيد التوصيل',orders.filter(x=>x.status==='قيد التوصيل').length,'⇢','in-transit'],['المناديب المسجلون',couriers.length,'✓','couriers'],['الفروع النشطة',branches.length,'⌖','branches']].map(x=>`<button type="button" class="stat" style="text-align:right;cursor:pointer;font:inherit;color:inherit" onclick="render(\'${x[3]}\')"><span class="stat-icon">${x[2]}</span><div class="label">${x[0]}</div><strong>${x[1]}</strong><small>عرض التفاصيل</small></button>`).join('')}</div><div class="panel"><div class="panel-head"><h3>آخر الطلبات</h3><button class="btn secondary" onclick="render('create')">إنشاء طلب جديد</button></div>${orders.length?ordersTable(orders):'<div class="empty">لا توجد طلبات بعد. ابدأ بإنشاء أول طلب شحن.</div>'}</div>`;
+    c.innerHTML = `<div class="welcome"><div><div class="gold">أهلاً بك في توصيل دخون المراد</div><h3>إدارة عملياتك اللوجستية من مكان واحد</h3><p>تابع الطلبات والفروع والمناديب وشركات الشحن.</p></div><button class="btn secondary" type="button" onclick="render(\'settings\')">إعدادات المدير العام</button></div><div class="grid">${[['الطلبات الجديدة',orders.filter(x=>x.status==='جديد').length,'✚','new-orders'],['قيد التوصيل',orders.filter(x=>x.status==='قيد التوصيل'||x.status==='تم استلامه').length,'⇢','in-transit'],['المناديب المسجلون',couriers.length,'✓','couriers'],['الفروع النشطة',branches.length,'⌖','branches']].map(x=>`<button type="button" class="stat" style="text-align:right;cursor:pointer;font:inherit;color:inherit" onclick="render(\'${x[3]}\')"><span class="stat-icon">${x[2]}</span><div class="label">${x[0]}</div><strong>${x[1]}</strong><small>عرض التفاصيل</small></button>`).join('')}</div><div class="panel"><div class="panel-head"><h3>آخر الطلبات</h3><button class="btn secondary" onclick="render('create')">إنشاء طلب جديد</button></div>${orders.length?ordersTable(orders):'<div class="empty">لا توجد طلبات بعد. ابدأ بإنشاء أول طلب شحن.</div>'}</div>`;
   }
   else if(page==='create'){
     let courierOptions = couriers.map(cr=>`<option value="${cr.id}">${escapeItemHtml(cr.name)} (${escapeItemHtml(cr.phone)})${cr.area?' - '+escapeItemHtml(cr.area):''}</option>`).join('');
@@ -355,7 +425,7 @@ function renderPage(page,repeatSource=null){
     };
   }
   else if(page==='orders'||page==='new-orders'||page==='in-transit'){
-    let list = page==='new-orders'?orders.filter(x=>x.status==='جديد'):page==='in-transit'?orders.filter(x=>x.status==='قيد التوصيل'):orders;
+    let list = page==='new-orders'?orders.filter(x=>x.status==='جديد'):page==='in-transit'?orders.filter(x=>x.status==='قيد التوصيل'||x.status==='تم استلامه'):orders;
     c.innerHTML = `<div class="panel"><div class="panel-head"><h3>${titles[page]}</h3><button class="btn primary" onclick="render('create')">＋ إنشاء طلب</button></div>${list.length?ordersTable(list):'<div class="empty">لا توجد طلبات للعرض حالياً.</div>'}</div>`;
   }
   else if(page==='couriers'){
@@ -436,5 +506,5 @@ function addCarrier(){editingCarrierCode='__new';render('carriers');document.get
 function openCarrier(i){editingCarrierCode=carriers[i]?.code||null;render('carriers');document.getElementById('carrierForm')?.scrollIntoView({behavior:'smooth',block:'start'});}
 function closeCarrier(){editingCarrierCode=null;render('carriers');}
 function ordersTable(list){
-  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${escapeItemHtml(o.id)}</td><td>${escapeItemHtml(o.customer)}</td><td>${escapeItemHtml(o.phone)}</td><td>${escapeItemHtml(o.city||'—')}</td><td>${escapeItemHtml(o.district||'—')}</td><td>${escapeItemHtml(o.street||'—')}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${escapeItemHtml(o.courierName||o.carrier)}</td><td><span class="status blue">${escapeItemHtml(o.status)}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="repeatOrder(${orders.indexOf(o)})">تكرار الطلب</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${escapeItemHtml(o.id)}')">PDF 10×15</button> <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(o.id)}','a4')">PDF A4</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${escapeItemHtml(o.id)}')">واتساب</button></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${escapeItemHtml(o.id)}</td><td>${escapeItemHtml(o.customer)}</td><td>${escapeItemHtml(o.phone)}</td><td>${escapeItemHtml(o.city||'—')}</td><td>${escapeItemHtml(o.district||'—')}</td><td>${escapeItemHtml(o.street||'—')}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${escapeItemHtml(o.courierName||o.carrier)}</td><td><span class="status ${o.status==='تم تسليمه'?'green':o.status==='تم رفضه'?'':'blue'}" ${o.status==='تم رفضه'?'style="background:#fdecec;color:#b91c1c"':''}>${escapeItemHtml(o.status)}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="repeatOrder(${orders.indexOf(o)})">تكرار الطلب</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${escapeItemHtml(o.id)}')">PDF 10×15</button> <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(o.id)}','a4')">PDF A4</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="copyWaybillLink('${escapeItemHtml(o.id)}')">رابط البوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${escapeItemHtml(o.id)}')">واتساب</button></td></tr>`).join('')}</tbody></table></div>`;
 }
