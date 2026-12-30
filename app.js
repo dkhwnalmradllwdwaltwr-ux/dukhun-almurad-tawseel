@@ -470,9 +470,19 @@ function renderPage(page,repeatSource=null){currentPage=page;
   else if(page==='carriers'){
     const selected=carriers.find(x=>x.code===editingCarrierCode);
     const isNew=editingCarrierCode==='__new';
-    const state=cr=>cr.code==='local'?'توصيل داخلي':cr.enabled?'متصل':(cr.has_api_key||cr.has_api_secret||cr.has_login_password?'بيانات محفوظة — بانتظار اختبار الربط':'غير مفعّل — يحتاج بيانات الربط');
+    const state=cr=>{
+      if(cr.code==='local')return 'توصيل داخلي';
+      if(cr.code==='imile'&&imileConfig._test_status){
+        const when=imileConfig._test_at?' — آخر اختبار '+new Date(imileConfig._test_at).toLocaleString('ar-SA'):'';
+        if(imileConfig._test_status==='connected')return 'متصل — نجح اختبار الربط'+when;
+        if(imileConfig._test_status==='partial')return 'الربط ناجح — ينقص إعدادات الإصدار'+when;
+        if(imileConfig._test_status==='failed')return 'فشل اختبار الربط — راجع بيانات الربط'+when;
+        if(imileConfig._test_status==='incomplete')return 'بيانات ناقصة — أكملها ثم اختبر الربط'+when;
+      }
+      return cr.enabled?'متصل':(cr.has_api_key||cr.has_api_secret||cr.has_login_password?'بيانات محفوظة — بانتظار اختبار الربط':'غير مفعّل — يحتاج بيانات الربط');
+    };
     c.innerHTML=`<div class="panel"><div class="panel-head"><h3>شركات الشحن والربط</h3><button class="btn primary" type="button" onclick="addCarrier()">＋ إضافة شركة شحن</button></div>
-      <div class="branch-list">${carriers.map((cr,i)=>`<div class="branch"><b>${escapeItemHtml(cr.name)}</b><p>${escapeItemHtml(cr.code)} · ${state(cr)}</p>${cr.code==='local'?'<small class="muted">بوليصة بشعار دخون المراد</small>':`<button class="btn secondary" type="button" onclick="openCarrier(${i})">إعدادات الربط / تعديل</button>`}</div>`).join('')}</div>
+      <div class="branch-list">${carriers.map((cr,i)=>`<div class="branch"><b>${escapeItemHtml(cr.name)}</b><p>${escapeItemHtml(cr.code)} · ${state(cr)}</p>${cr.code==='imile'&&imileConfig._test_message?`<small class="muted">${escapeItemHtml(imileConfig._test_message)}</small><br>`:''}${cr.code==='local'?'<small class="muted">بوليصة بشعار دخون المراد</small>':`<button class="btn secondary" type="button" onclick="openCarrier(${i})">إعدادات الربط / تعديل</button>${cr.code==='imile'?` <button class="btn primary" type="button" onclick="testImile(this)">اختبار الربط</button>`:''}`}</div>`).join('')}</div>
       ${(selected||isNew)?`<div class="form-card" style="margin-top:18px"><h3>${isNew?'إضافة شركة شحن جديدة':'إعدادات ربط '+escapeItemHtml(selected.name)}</h3><p class="muted">${selected&&selected.code==='imile'?'ربط iMile موصّل: احفظ بيانات الربط هنا وإعدادات iMile تحتها، ثم أصدر البوليصة من جدول الطلبات.':'يمكن حفظ بيانات الشركة الآن. لا تُرسل طلبات للشركة قبل تطوير الموصل واختباره.'}</p>
       <form id="carrierForm" class="fields">
       <div class="field"><label>اسم الشركة *</label><input name="name" required maxlength="150" value="${escapeItemHtml(selected?.name||'')}"></div>
@@ -500,7 +510,7 @@ function renderPage(page,repeatSource=null){currentPage=page;
       <div class="field span2"><label>عنوان المرسل *</label><input name="sender_address" required maxlength="500" value="${escapeItemHtml(imileConfig.sender_address||settings.sender_address||'')}"></div>
       <div class="field"><label>حي المرسل</label><input name="sender_area" maxlength="200" value="${escapeItemHtml(imileConfig.sender_area||'')}"></div>
       <div class="field"><label>رمز بريدي افتراضي للعميل</label><input name="receiver_postal_default" maxlength="200" dir="ltr" value="${escapeItemHtml(imileConfig.receiver_postal_default||'')}"></div>
-      <div class="span2 actions"><button class="btn primary" type="submit">حفظ إعدادات iMile</button></div>
+      <div class="span2 actions"><button class="btn primary" type="submit">حفظ إعدادات iMile</button><button class="btn secondary" type="button" onclick="testImile(this)">اختبار الربط</button></div>
       </form>`:''}
       </div>`:''}</div>`;
     const imileForm=document.getElementById('imileConfigForm');
@@ -557,6 +567,14 @@ function closeCarrier(){editingCarrierCode=null;render('carriers');}
 
 function shipmentFor(orderId){return shipments.find(x=>x.order_id===orderId&&x.carrier_code==='imile');}
 function isImileOrder(o){return /imile|ايميل|آي\s*ميل/i.test(String(o.carrier||''))||carriers.some(c=>c.code==='imile'&&c.name===o.carrier);}
+async function testImile(btn){
+  if(btn){btn.disabled=true;btn.dataset.label=btn.textContent;btn.textContent='جارٍ اختبار الربط…';}
+  try{
+    const data=await api('test_imile',{});
+    toast(data.message||(data.ok?'نجح اختبار ربط iMile':'فشل اختبار ربط iMile'));
+    await refreshData();render('carriers');
+  }catch(e){toast(e.message);if(btn){btn.disabled=false;btn.textContent=btn.dataset.label||'اختبار الربط';}}
+}
 async function issueImile(id){
   const o=orders.find(x=>x.id===id);if(!o)return;
   if(!confirm('إصدار بوليصة iMile رسمية لهذا الطلب؟ قد تُحتسب رسوم شحن على حساب الشركة.'))return;
