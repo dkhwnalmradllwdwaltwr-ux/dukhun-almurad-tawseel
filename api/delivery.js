@@ -1,8 +1,8 @@
 'use strict';
 // Vercel serverless API. Database access follows the signed-in manager's JWT and RLS.
-const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings','courier_link','issue_imile','imile_label','save_imile_config']);
-const adminActions = new Set(['save_branch','delete_branch','save_user','delete_user','save_imile_config']);
-const {createShipment:createImileShipment}=require('./_imile.js');
+const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings','courier_link','issue_imile','imile_label','save_imile_config','test_imile']);
+const adminActions = new Set(['save_branch','delete_branch','save_user','delete_user','save_imile_config','test_imile']);
+const {createShipment:createImileShipment,testConnection:testImileConnection}=require('./_imile.js');
 function fail(status, message) { const e = new Error(message); e.status=status; throw e; }
 function clean(value,max=200,required=false){
   if(value==null)value='';
@@ -121,7 +121,7 @@ async function snapshotWithUsers(cfg, token, userId){
 }
 
 // ===== iMile: إصدار بوليصة رسمية من الخادم فقط =====
-function imileSetup(setup,order){
+function imileSetup(setup,order={}){
   const carrier=(setup&&setup.carrier)||{}, cfg=(setup&&setup.config)||{};
   const pick=(...keys)=>{for(const k of keys){const v=carrier[k]??cfg[k];if(typeof v==='string'&&v.trim())return v.trim();}return '';};
   const config={
@@ -137,10 +137,11 @@ function imileSetup(setup,order){
       zipCode:pick('sender_postal'),address:pick('sender_address'),area:pick('sender_area')}
   };
   const receiverPostal=String(order.postalCode||order.zipCode||(/^\d{5}$/.test(String(order.address||'').trim())?String(order.address).trim():'')||cfg.receiver_postal_default||'').trim();
-  const missing=[];
-  if(config.endpoint&&!/imile|52imile/i.test(config.endpoint))missing.push('رابط API الرسمي لـ iMile (Endpoint) في إعدادات ربط الشركة، أو اتركه فارغاً للرابط الرسمي');
-  if(!config.customerId)missing.push('رقم حساب iMile (Client ID) في إعدادات ربط الشركة');
-  if(!config.secretKey)missing.push('مفتاح التوقيع API Secret في إعدادات ربط الشركة');
+  const missing=[],missingConnection=[];
+  if(config.endpoint&&!/^https:\/\/(openapi\.imile\.com|uat-openapi\.52imile\.cn)(\/|$)/i.test(config.endpoint))missingConnection.push('رابط API الرسمي لـ iMile هو https://openapi.imile.com في إعدادات ربط الشركة، أو اتركه فارغاً للرابط الرسمي');
+  if(!config.customerId)missingConnection.push('رقم حساب iMile (Client ID) في إعدادات ربط الشركة');
+  if(!config.secretKey)missingConnection.push('مفتاح التوقيع API Secret في إعدادات ربط الشركة');
+  missing.push(...missingConnection);
   if(!config.productCode)missing.push('كود منتج الشحن من iMile في إعدادات iMile');
   if(!config.returnAddressSituationType)missing.push('كود سيناريو عنوان الإرجاع من iMile في إعدادات iMile');
   if(!config.sender.contacts)missing.push('اسم المرسل في إعدادات iMile');
@@ -151,7 +152,7 @@ function imileSetup(setup,order){
   if(!String(order.city||'').trim())missing.push('مدينة العميل في الطلب');
   if(!String(order.street||order.address||'').trim())missing.push('عنوان العميل التفصيلي في الطلب');
   if(!receiverPostal)missing.push('الرمز البريدي للعميل (أو رمز افتراضي في إعدادات iMile)');
-  return {config,receiverPostal,missing};
+  return {config,receiverPostal,missing,missingConnection};
 }
 function imileOrder(order,receiverPostal){
   const dim=(v,d)=>{const n=Math.round(Number(v));return Number.isFinite(n)&&n>0?n:d;};
@@ -190,6 +191,31 @@ async function issueImile(cfg,token,userId,order){
   const trackingUrl='https://www.imile.com/SA-en/track?waybillNo='+encodeURIComponent(result.trackingNumber);
   await request(cfg,'/rest/v1/rpc/delivery_imile_complete',cfg.publishable,token,{actor:userId,p_order_id:order.id,p_tracking:result.trackingNumber,p_url:trackingUrl,p_pdf:result.pdfBase64});
   return {ok:true,tracking_number:result.trackingNumber,tracking_url:trackingUrl,message:'صدرت بوليصة iMile وحُفظت'};
+}
+async function testImile(cfg,token,userId){
+  const setup=await request(cfg,'/rest/v1/rpc/delivery_imile_setup',cfg.publishable,token,{actor:userId});
+  const {config,missing,missingConnection}=imileSetup(setup);
+  // إعدادات الإصدار الناقصة وحدها لا تمنع اختبار التوكن؛ بنود الطلب لا تدخل هنا.
+  const missingConfig=missing.filter(m=>!missingConnection.includes(m)&&!m.includes('في الطلب')&&!m.includes('الرمز البريدي للعميل'));
+  const testedAt=new Date().toISOString();
+  let status,message;
+  if(missingConnection.length){
+    status='incomplete';
+    message='ينقص لاختبار الربط: '+missingConnection.join('، ');
+  }else{
+    try{
+      await testImileConnection(config);
+      if(missingConfig.length){status='partial';message='نجح اختبار ربط iMile (تم الحصول على توكن)، وينقص لإصدار البوالص: '+missingConfig.join('، ');}
+      else{status='connected';message='نجح اختبار ربط iMile؛ البيانات صحيحة وجاهز للإصدار';}
+    }catch(e){
+      status='failed';
+      message='فشل اختبار ربط iMile: '+String(e.message||e).slice(0,300);
+    }
+  }
+  // حفظ نتيجة الاختبار في الإعدادات الإضافية لتحديث حالة البطاقة بعد التحديث أيضاً.
+  const merged={...((setup&&setup.config)||{}),_test_status:status,_test_at:testedAt,_test_message:message};
+  try{await request(cfg,'/rest/v1/rpc/delivery_imile_config_save',cfg.publishable,token,{actor:userId,p_config:merged});}catch(e){/* النتيجة تصل للواجهة حتى لو تعذر حفظها */}
+  return {ok:status==='connected'||status==='partial',status,message,missing:missingConnection.concat(missingConfig),tested_at:testedAt};
 }
 module.exports=async function handler(req,res){
   res.setHeader('Cache-Control','no-store');
@@ -273,6 +299,9 @@ module.exports=async function handler(req,res){
       const orderId=clean(payload.order_id,80,true);
       return res.status(200).json(await request(cfg,'/rest/v1/rpc/delivery_imile_label',cfg.publishable,token,{actor:user.id,p_order_id:orderId}));
     }
+    if(action==='test_imile'){
+      return res.status(200).json(await testImile(cfg,token,user.id));
+    }
     if(action==='save_imile_config'){
       const raw=(payload.config&&typeof payload.config==='object'&&!Array.isArray(payload.config))?payload.config:{};
       const config={};
@@ -282,6 +311,14 @@ module.exports=async function handler(req,res){
     }
     const cleanPayload=validate(action,payload);
     const result=adminActions.has(action)?await rpcAdmin(cfg,token,user.id,action,cleanPayload):await rpc(cfg,token,user.id,action,cleanPayload);
+    if((action==='save_carrier'||action==='create_carrier')&&cleanPayload.code==='imile'){
+      // تغيير بيانات الربط يلغي نتيجة اختبار سابق.
+      try{
+        const ic=await request(cfg,'/rest/v1/rpc/delivery_imile_config',cfg.publishable,token,{actor:user.id});
+        const cfgNow={...(ic.config||{})};delete cfgNow._test_status;delete cfgNow._test_at;delete cfgNow._test_message;
+        await request(cfg,'/rest/v1/rpc/delivery_imile_config_save',cfg.publishable,token,{actor:user.id,p_config:cfgNow});
+      }catch(e){/* لا يفشل الحفظ بسبب تصفير حالة الاختبار */}
+    }
     return res.status(200).json(result);
   } catch(e){return res.status(e.status||500).json({error:e.status?e.message:'تعذر الاتصال بالخادم'});}
 };

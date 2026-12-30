@@ -62,14 +62,13 @@ function parseLabel(data){
 // config: {endpoint?,customerId,secretKey,productCode,countryCode,returnAddressSituationType,sender,goodsType,pickupRequested}
 // fetcher injectable for tests. Errors carry .definite=true only when iMile
 // clearly rejected the request (safe to retry); network/unknown errors are not.
-async function createShipment(config,order,fetcher){
+function client(config,fetcher){
   const doFetch=fetcher||fetch;
   let base=(config.endpoint||'').trim().replace(/\/+$/,'');
   if(!base)base=endpoints.production;
   if(!/^https:\/\//.test(base)){const e=new Error('Invalid iMile endpoint');e.definite=true;throw e;}
   const customerId=required(config.customerId,'customer ID',100);
   const secret=required(config.secretKey,'sign key',4096);
-  const payload=buildOrder(order,config);
   async function call(path,param,accessToken){
     const fields={customerId,signMethod:'SHA256',format:'json',version:'1.0.0',timeZone:'+3',timestamp:String(Date.now())};
     if(accessToken)fields.accessToken=accessToken;
@@ -87,9 +86,24 @@ async function createShipment(config,order,fetcher){
     }
     return result.data;
   }
+  return {call,base};
+}
+async function grantToken(config,fetcher){
+  const {call}=client(config,fetcher);
+  const auth=await call('/auth/accessToken/grant',{grantType:'clientCredential'});
+  return required(auth?.accessToken,'access token',5000);
+}
+// Connection test: requests an access token only. Never creates a shipment.
+async function testConnection(config,fetcher){
+  await grantToken(config,fetcher);
+  return {ok:true};
+}
+async function createShipment(config,order,fetcher){
+  const payload=buildOrder(order,config);
+  const {call}=client(config,fetcher);
   const auth=await call('/auth/accessToken/grant',{grantType:'clientCredential'});
   const token=required(auth?.accessToken,'access token',5000);
   const data=await call('/client/order/v2/createOrder',payload,token);
   return parseLabel(data);
 }
-module.exports={createShipment,buildOrder,signRequest,parseLabel};
+module.exports={createShipment,testConnection,buildOrder,signRequest,parseLabel};
