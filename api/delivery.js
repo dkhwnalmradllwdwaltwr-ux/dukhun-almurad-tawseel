@@ -1,7 +1,8 @@
 'use strict';
 // Vercel serverless API. Database access follows the signed-in manager's JWT and RLS.
-const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings','courier_link']);
-const adminActions = new Set(['save_branch','delete_branch','save_user','delete_user']);
+const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings','courier_link','issue_imile','imile_label','save_imile_config']);
+const adminActions = new Set(['save_branch','delete_branch','save_user','delete_user','save_imile_config']);
+const {createShipment:createImileShipment}=require('./_imile.js');
 function fail(status, message) { const e = new Error(message); e.status=status; throw e; }
 function clean(value,max=200,required=false){
   if(value==null)value='';
@@ -50,7 +51,7 @@ async function request(cfg,path,key,token,body,method){
     if(path.startsWith('/auth/v1/recover'))fail(502,'تعذر إرسال رابط الاسترجاع حالياً، حاول لاحقاً');
     if(path==='/auth/v1/user'&&method==='PUT')fail(401,'رابط الاسترجاع غير صالح أو منتهٍ، اطلب رابطاً جديداً');
     if(path.startsWith('/auth/'))fail(401,'بيانات الدخول غير صحيحة أو انتهت الجلسة');
-    if(path.includes('delivery_courier'))fail(r.status===404?502:400,'رابط البوليصة غير صالح أو منتهٍ، أو يلزم تنفيذ ملف SQL الخاص ببوليصة المندوب');if(r.status===401||r.status===403)fail(403,'غير مصرح');if(r.status===409)fail(409,'البيانات موجودة مسبقاً');fail(502,'تعذر تنفيذ العملية في قاعدة البيانات');
+    if(path.includes('delivery_imile')||path.includes('delivery_carrier_shipments'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط iMile في Supabase أولاً');if(path.includes('delivery_courier'))fail(r.status===404?502:400,'رابط البوليصة غير صالح أو منتهٍ، أو يلزم تنفيذ ملف SQL الخاص ببوليصة المندوب');if(r.status===401||r.status===403)fail(403,'غير مصرح');if(r.status===409)fail(409,'البيانات موجودة مسبقاً');fail(502,'تعذر تنفيذ العملية في قاعدة البيانات');
   }
   const text=await r.text();return text?JSON.parse(text):{};
 }
@@ -65,8 +66,8 @@ async function getAccess(cfg, token, userId){
 }
 const roleActions={
   admin:null,
-  branch_manager:new Set(['snapshot','create_order','save_courier','disable_courier','courier_link']),
-  shipping_staff:new Set(['snapshot','create_order','courier_link']),
+  branch_manager:new Set(['snapshot','create_order','save_courier','disable_courier','courier_link','issue_imile','imile_label']),
+  shipping_staff:new Set(['snapshot','create_order','courier_link','issue_imile','imile_label']),
   warehouse:new Set(['snapshot']),
   courier:new Set(['snapshot'])
 };
@@ -78,12 +79,90 @@ async function snapshotWithUsers(cfg, token, userId){
     const byId=new Map((latest.statuses||[]).map(x=>[x.id,x]));
     for(const order of snapshot.orders||[]){const st=byId.get(order.id);if(st){order.status=st.status;order.status_at=st.status_at;}}
   }catch(e){/* رابط البوليصة غير مفعّل في قاعدة البيانات بعد */}
+  try{
+    const sh=await request(cfg,'/rest/v1/rpc/delivery_carrier_shipments',cfg.publishable,token,{actor:userId});
+    snapshot.shipments=sh.shipments||[];
+    const ic=await request(cfg,'/rest/v1/rpc/delivery_imile_config',cfg.publishable,token,{actor:userId});
+    snapshot.imile_config=ic.config||{};
+  }catch(e){snapshot.shipments=[];snapshot.imile_config={};snapshot.imile_unavailable=true;}
   snapshot.profile=access;
   if(access.role==='admin'){
     try{const admin=await rpcAdmin(cfg,token,userId,'list_users',{});snapshot.users=admin.users||[];}
     catch(e){snapshot.users=[];snapshot.users_unavailable=true;}
   }else snapshot.users=[];
   return snapshot;
+}
+
+// ===== iMile: إصدار بوليصة رسمية من الخادم فقط =====
+function imileSetup(setup,order){
+  const carrier=(setup&&setup.carrier)||{}, cfg=(setup&&setup.config)||{};
+  const pick=(...keys)=>{for(const k of keys){const v=carrier[k]??cfg[k];if(typeof v==='string'&&v.trim())return v.trim();}return '';};
+  const config={
+    endpoint:pick('endpoint'),
+    customerId:pick('client_id','customer_id','customerId'),
+    secretKey:pick('api_secret','api_key','login_password','secret_key','sign_key'),
+    productCode:pick('product_code','logistics_product_code'),
+    countryCode:pick('country_code')||'SA',
+    returnAddressSituationType:pick('return_situation_type','return_address_situation_type'),
+    goodsType:pick('goods_type')||'Normal',
+    pickupRequested:cfg.pickup_requested===true||cfg.pickup_requested==='true',
+    sender:{contacts:pick('sender_name'),phone:pick('sender_phone'),city:pick('sender_city'),
+      zipCode:pick('sender_postal'),address:pick('sender_address'),area:pick('sender_area')}
+  };
+  const receiverPostal=String(order.postalCode||order.zipCode||(/^\d{5}$/.test(String(order.address||'').trim())?String(order.address).trim():'')||cfg.receiver_postal_default||'').trim();
+  const missing=[];
+  if(config.endpoint&&!/imile|52imile/i.test(config.endpoint))missing.push('رابط API الرسمي لـ iMile (Endpoint) في إعدادات ربط الشركة، أو اتركه فارغاً للرابط الرسمي');
+  if(!config.customerId)missing.push('رقم حساب iMile (Client ID) في إعدادات ربط الشركة');
+  if(!config.secretKey)missing.push('مفتاح التوقيع API Secret في إعدادات ربط الشركة');
+  if(!config.productCode)missing.push('كود منتج الشحن من iMile في إعدادات iMile');
+  if(!config.returnAddressSituationType)missing.push('كود سيناريو عنوان الإرجاع من iMile في إعدادات iMile');
+  if(!config.sender.contacts)missing.push('اسم المرسل في إعدادات iMile');
+  if(!config.sender.phone)missing.push('جوال المرسل في إعدادات iMile');
+  if(!config.sender.city)missing.push('مدينة المرسل في إعدادات iMile');
+  if(!config.sender.zipCode)missing.push('الرمز البريدي للمرسل في إعدادات iMile');
+  if(!config.sender.address)missing.push('عنوان المرسل في إعدادات iMile');
+  if(!String(order.city||'').trim())missing.push('مدينة العميل في الطلب');
+  if(!String(order.street||order.address||'').trim())missing.push('عنوان العميل التفصيلي في الطلب');
+  if(!receiverPostal)missing.push('الرمز البريدي للعميل (أو رمز افتراضي في إعدادات iMile)');
+  return {config,receiverPostal,missing};
+}
+function imileOrder(order,receiverPostal){
+  const dim=(v,d)=>{const n=Math.round(Number(v));return Number.isFinite(n)&&n>0?n:d;};
+  const items=(Array.isArray(order.items)&&order.items.length?order.items:[{name:'طلب',quantity:1,unitPrice:Number(order.value)||0}]).map(i=>({
+    name:String(i.name||''),
+    englishName:/^[\x20-\x7E]+$/.test(String(i.name||''))?String(i.name):'Goods',
+    quantity:Math.max(1,Math.round(Number(i.quantity)||1)),
+    unitPrice:Number(i.unitPrice)||0}));
+  const cod=order.payMethod==='الدفع عند الاستلام';
+  return {orderNo:String(order.id),payment:cod?'cod':'prepaid',
+    codAmount:cod?Number(order.value)||0:0,declaredValue:Number(order.value)||0,
+    length:dim(order.length,20),width:dim(order.width,20),height:dim(order.height,15),
+    weight:Number(order.weight)>0?Number(order.weight):1,
+    packageCount:Math.max(1,Math.round(Number(order.parcels)||1)),items,
+    receiver:{contacts:String(order.customer||''),phone:String(order.phone||''),
+      city:String(order.city||''),area:String(order.district||''),zipCode:receiverPostal,
+      address:String(order.street||order.address||''),
+      shortAddress:/^[A-Za-z]{4}\d{4}$/.test(String(order.address||'').trim())?String(order.address).trim():''}};
+}
+async function issueImile(cfg,token,userId,order){
+  if(!order||typeof order!=='object'||Array.isArray(order)||typeof order.id!=='string'||!order.id)fail(400,'بيانات الطلب ناقصة');
+  const setup=await request(cfg,'/rest/v1/rpc/delivery_imile_setup',cfg.publishable,token,{actor:userId});
+  const {config,receiverPostal,missing}=imileSetup(setup,order);
+  if(missing.length)fail(400,'ربط iMile غير مكتمل، ينقص: '+missing.join('، '));
+  const reserve=await request(cfg,'/rest/v1/rpc/delivery_imile_reserve',cfg.publishable,token,{actor:userId,p_order_id:order.id,p_order_data:order});
+  if(reserve.state==='created')return {ok:true,already:true,tracking_number:reserve.tracking_number,tracking_url:reserve.tracking_url,message:'بوليصة iMile صادرة مسبقاً لهذا الطلب'};
+  if(reserve.state!=='reserved'||!reserve.fresh)fail(409,'إصدار سابق لهذا الطلب غير مؤكد النتيجة؛ تحقق من بوابة iMile برقم الطلب قبل أي إعادة إصدار');
+  let result;
+  try{result=await createImileShipment(config,imileOrder(order,receiverPostal));}
+  catch(e){
+    const state=e.definite?'rejected':'unknown';
+    try{await request(cfg,'/rest/v1/rpc/delivery_imile_mark',cfg.publishable,token,{actor:userId,p_order_id:order.id,p_state:state,p_error:String(e.message||e).slice(0,400)});}catch(_){}
+    if(e.definite)fail(400,'رفضت iMile الإصدار: '+String(e.message||e).slice(0,300));
+    fail(502,'نتيجة الإصدار غير مؤكدة؛ تحقق من بوابة iMile برقم الطلب قبل إعادة المحاولة');
+  }
+  const trackingUrl='https://www.imile.com/SA-en/track?waybillNo='+encodeURIComponent(result.trackingNumber);
+  await request(cfg,'/rest/v1/rpc/delivery_imile_complete',cfg.publishable,token,{actor:userId,p_order_id:order.id,p_tracking:result.trackingNumber,p_url:trackingUrl,p_pdf:result.pdfBase64});
+  return {ok:true,tracking_number:result.trackingNumber,tracking_url:trackingUrl,message:'صدرت بوليصة iMile وحُفظت'};
 }
 module.exports=async function handler(req,res){
   res.setHeader('Cache-Control','no-store');
@@ -146,6 +225,21 @@ module.exports=async function handler(req,res){
       const result=await request(cfg,'/rest/v1/rpc/delivery_courier_link_create',cfg.publishable,token,{actor:user.id,p_order_id:order.id,p_order_data:order});
       if(!result.token)fail(502,'تعذر إنشاء رابط البوليصة');
       return res.status(200).json({ok:true,url:origin+'/?waybill='+result.token});
+    }
+    if(action==='issue_imile'){
+      if(payload.confirm!==true)fail(400,'أكّد إصدار بوليصة iMile أولاً');
+      return res.status(200).json(await issueImile(cfg,token,user.id,payload.order));
+    }
+    if(action==='imile_label'){
+      const orderId=clean(payload.order_id,80,true);
+      return res.status(200).json(await request(cfg,'/rest/v1/rpc/delivery_imile_label',cfg.publishable,token,{actor:user.id,p_order_id:orderId}));
+    }
+    if(action==='save_imile_config'){
+      const raw=(payload.config&&typeof payload.config==='object'&&!Array.isArray(payload.config))?payload.config:{};
+      const config={};
+      for(const k of ['product_code','country_code','return_situation_type','goods_type','sender_name','sender_phone','sender_city','sender_postal','sender_address','sender_area','receiver_postal_default'])config[k]=clean(raw[k],k==='sender_address'?500:200);
+      config.pickup_requested=raw.pickup_requested===true;
+      return res.status(200).json(await request(cfg,'/rest/v1/rpc/delivery_imile_config_save',cfg.publishable,token,{actor:user.id,p_config:config}));
     }
     const cleanPayload=validate(action,payload);
     const result=adminActions.has(action)?await rpcAdmin(cfg,token,user.id,action,cleanPayload):await rpc(cfg,token,user.id,action,cleanPayload);
