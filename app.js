@@ -86,7 +86,11 @@ function setLanguage(value){
 async function api(action,payload={}){
   const response=await fetch('/api/delivery',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({action,payload})});
   const data=await response.json();
-  if(!response.ok)throw new Error(data.error||'تعذر الاتصال بالخادم');
+  if(!response.ok){
+    const error=new Error(data.error||'تعذر الاتصال بالخادم');error.status=response.status;
+    if(response.status===401&&!['login','snapshot','signup','reset_password','update_password','courier_waybill','courier_status'].includes(action)&&!document.getElementById('app').classList.contains('hidden'))showLogin('انتهت الجلسة، سجل الدخول من جديد');
+    throw error;
+  }
   return data;
 }
 function applySnapshot(data){orders=data.orders||[];couriers=data.couriers||[];branches=data.branches||[];carriers=data.carriers||[];settings=data.settings||{};users=data.users||[];shipments=data.shipments||[];imileConfig=data.imile_config||{};imileUnavailable=!!data.imile_unavailable;usersUnavailable=!!data.users_unavailable;if(data.profile){profile=data.profile;const pill=document.getElementById('user-pill');if(pill)pill.textContent='● '+(profile.name||roleLabel(profile.role));}}
@@ -152,13 +156,36 @@ function showAuth(view){
   for(const v of ['login','signup','reset','new-password'])document.getElementById(v+'-form').classList.toggle('hidden',v!==view);
 }
 function authMessage(msg){document.getElementById('auth-message').textContent=msg;}
+function showLogin(message=''){
+  document.getElementById('app').classList.add('hidden');
+  document.getElementById('courier-waybill').classList.add('hidden');
+  document.getElementById('login').classList.remove('hidden');
+  showAuth('login');authMessage(message);
+}
+function showApp(){
+  document.getElementById('login').classList.add('hidden');
+  document.getElementById('courier-waybill').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');render('dashboard');
+}
 async function login(){
   const btn=document.getElementById('login-btn');btn.disabled=true;authMessage('');
   try{applySnapshot(await api('login',{email:document.getElementById('username').value,password:document.getElementById('password').value}));
     document.getElementById('password').value='';
-    document.getElementById('login').classList.add('hidden');
-    document.getElementById('app').classList.remove('hidden');render('dashboard');
+    showApp();
   }catch(e){authMessage(e.message);}finally{btn.disabled=false;}
+}
+async function restoreSession(){
+  if(new URLSearchParams(location.search).get('waybill'))return;
+  const hash=new URLSearchParams(location.hash.slice(1));
+  if(hash.get('type')==='recovery'&&hash.get('access_token')){document.getElementById('login').classList.remove('hidden');return;}
+  document.getElementById('login').classList.add('hidden');
+  document.getElementById('app').classList.add('hidden');
+  try{
+    applySnapshot(await api('snapshot'));
+    showApp();
+  }catch(e){
+    showLogin(e.status===401?'':'تعذر استعادة الجلسة، سجل الدخول من جديد');
+  }
 }
 async function signup(){
   const btn=document.getElementById('signup-btn');btn.disabled=true;authMessage('');
@@ -193,9 +220,10 @@ async function setNewPassword(){
 })();
 async function logout(){
   try{await api('logout');}catch(e){alert('تعذر إنهاء جلسة الخادم. حاول مرة أخرى.');return;}
-  orders=[];couriers=[];branches=[];carriers=[];
-  document.getElementById('app').classList.add('hidden');document.getElementById('login').classList.remove('hidden');
+  orders=[];couriers=[];branches=[];carriers=[];users=[];shipments=[];profile=null;
+  showLogin();
 }
+restoreSession();
 document.querySelectorAll('.nav-item').forEach(b=>b.addEventListener('click',()=>render(b.dataset.page)));
 
 function toast(msg){
