@@ -57,7 +57,34 @@ async function request(cfg,path,key,token,body,method){
 }
 function validEmail(email){if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail(400,'أدخل بريداً إلكترونياً صحيحاً');return email;}
 function validPassword(password){if(typeof password!=='string'||password.length<8||password.length>1024)fail(400,'كلمة المرور 8 أحرف على الأقل');return password;}
-function getCookie(req){return (req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith('dm_session='))?.slice(11)||'';}
+const REFRESH_MAX_AGE=30*24*60*60;
+function getCookie(req,name){const prefix=name+'=';const raw=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(prefix))?.slice(prefix.length)||'';try{return decodeURIComponent(raw);}catch{return '';}}
+function sessionCookies(auth){
+  const age=Math.min(Math.max(Number(auth.expires_in)||3600,60),3600);
+  return [
+    'dm_session='+encodeURIComponent(auth.access_token)+'; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age='+age,
+    'dm_refresh='+encodeURIComponent(auth.refresh_token)+'; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age='+REFRESH_MAX_AGE
+  ];
+}
+function clearSessionCookies(res){
+  res.setHeader('Set-Cookie',[
+    'dm_session=; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=0',
+    'dm_refresh=; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=0'
+  ]);
+}
+async function refreshSession(cfg,req,res){
+  const refreshToken=getCookie(req,'dm_refresh');
+  if(!refreshToken)return null;
+  try{
+    const auth=await request(cfg,'/auth/v1/token?grant_type=refresh_token',cfg.publishable,null,{refresh_token:refreshToken});
+    if(!auth.access_token||!auth.refresh_token||!auth.user?.id)throw new Error('invalid refresh response');
+    res.setHeader('Set-Cookie',sessionCookies(auth));
+    return {token:auth.access_token,user:auth.user};
+  }catch(e){
+    clearSessionCookies(res);
+    return null;
+  }
+}
 async function rpc(cfg, token, userId, op, payload){return request(cfg,'/rest/v1/rpc/delivery_backend',cfg.publishable,token,{actor:userId,op,payload});}
 async function rpcAdmin(cfg, token, userId, op, payload){return request(cfg,'/rest/v1/rpc/delivery_admin',cfg.publishable,token,{actor:userId,op,payload});}
 async function getAccess(cfg, token, userId){
@@ -176,16 +203,20 @@ module.exports=async function handler(req,res){
     const data=typeof req.body==='string'?JSON.parse(req.body):req.body;
     if(!data||JSON.stringify(data).length>150000)fail(400,'طلب غير صالح');
     const {action,payload={}}=data;
-    if(action==='logout'){res.setHeader('Set-Cookie','dm_session=; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age=0');return res.status(200).json({ok:true});}
     const cfg=config();
+    if(action==='logout'){
+      const token=getCookie(req,'dm_session');
+      if(token){try{await request(cfg,'/auth/v1/logout',cfg.publishable,token,{});}catch(e){/* نمسح الكوكيز محلياً حتى لو انتهت الجلسة أصلاً */}}
+      clearSessionCookies(res);
+      return res.status(200).json({ok:true});
+    }
     if(action==='login'){
       const email=clean(payload.email,254,true),password=payload.password;
       if(typeof password!=='string'||!password.length||password.length>1024)fail(400,'كلمة المرور غير صالحة');
       const auth=await request(cfg,'/auth/v1/token?grant_type=password',cfg.publishable,null,{email,password});
+      if(!auth.access_token||!auth.refresh_token||!auth.user?.id)fail(502,'تعذر بدء الجلسة');
       const snapshot=await snapshotWithUsers(cfg,auth.access_token,auth.user.id);
-      const age=Math.min(Math.max(Number(auth.expires_in)||0,0),3600);
-      if(!age||!auth.access_token)fail(502,'تعذر بدء الجلسة');
-      res.setHeader('Set-Cookie','dm_session='+auth.access_token+'; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age='+age);
+      res.setHeader('Set-Cookie',sessionCookies(auth));
       return res.status(200).json(snapshot);
     }
     if(action==='signup'){
@@ -213,8 +244,16 @@ module.exports=async function handler(req,res){
       return res.status(200).json(await request(cfg,'/rest/v1/rpc/delivery_courier_set_status',cfg.publishable,null,{p_token:token,p_status:status}));
     }
     if(!actions.has(action))fail(400,'العملية غير متاحة');
-    const token=getCookie(req);if(!token)fail(401,'سجل الدخول أولاً');
-    const user=await request(cfg,'/auth/v1/user',cfg.publishable,token);
+    let token=getCookie(req,'dm_session'),user=null;
+    if(token){
+      try{user=await request(cfg,'/auth/v1/user',cfg.publishable,token);}
+      catch(e){if(e.status!==401)throw e;token='';}
+    }
+    if(!user){
+      const refreshed=await refreshSession(cfg,req,res);
+      if(!refreshed)fail(401,'سجل الدخول أولاً');
+      token=refreshed.token;user=refreshed.user;
+    }
     const access=await getAccess(cfg,token,user.id);
     const allowed=roleActions[access.role];
     if(allowed&&!allowed.has(action))fail(403,'صلاحيتك لا تسمح بهذه العملية');
