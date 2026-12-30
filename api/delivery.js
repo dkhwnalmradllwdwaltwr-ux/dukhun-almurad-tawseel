@@ -1,8 +1,9 @@
 'use strict';
 // Vercel serverless API. Database access follows the signed-in manager's JWT and RLS.
-const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings','courier_link','issue_imile','imile_label','save_imile_config','test_imile']);
-const adminActions = new Set(['save_branch','delete_branch','save_user','delete_user','save_imile_config','test_imile']);
+const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings','courier_link','issue_imile','imile_label','save_imile_config','test_imile','issue_oto','oto_label','save_oto_config','test_oto']);
+const adminActions = new Set(['save_branch','delete_branch','save_user','delete_user','save_imile_config','test_imile','save_oto_config','test_oto']);
 const {createShipment:createImileShipment,testConnection:testImileConnection}=require('./_imile.js');
+const {createShipment:createOtoShipment,testConnection:testOtoConnection}=require('./_oto.js');
 function fail(status, message) { const e = new Error(message); e.status=status; throw e; }
 function clean(value,max=200,required=false){
   if(value==null)value='';
@@ -51,7 +52,7 @@ async function request(cfg,path,key,token,body,method){
     if(path.startsWith('/auth/v1/recover'))fail(502,'تعذر إرسال رابط الاسترجاع حالياً، حاول لاحقاً');
     if(path==='/auth/v1/user'&&method==='PUT')fail(401,'رابط الاسترجاع غير صالح أو منتهٍ، اطلب رابطاً جديداً');
     if(path.startsWith('/auth/'))fail(401,'بيانات الدخول غير صحيحة أو انتهت الجلسة');
-    if(path.includes('delivery_imile')||path.includes('delivery_carrier_shipments'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط iMile في Supabase أولاً');if(path.includes('delivery_courier'))fail(r.status===404?502:400,'رابط البوليصة غير صالح أو منتهٍ، أو يلزم تنفيذ ملف SQL الخاص ببوليصة المندوب');if(r.status===401||r.status===403)fail(403,'غير مصرح');if(r.status===409)fail(409,'البيانات موجودة مسبقاً');fail(502,'تعذر تنفيذ العملية في قاعدة البيانات');
+    if(path.includes('delivery_oto'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط OTO في Supabase أولاً');if(path.includes('delivery_imile')||path.includes('delivery_carrier_shipments'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط iMile في Supabase أولاً');if(path.includes('delivery_courier'))fail(r.status===404?502:400,'رابط البوليصة غير صالح أو منتهٍ، أو يلزم تنفيذ ملف SQL الخاص ببوليصة المندوب');if(r.status===401||r.status===403)fail(403,'غير مصرح');if(r.status===409)fail(409,'البيانات موجودة مسبقاً');fail(502,'تعذر تنفيذ العملية في قاعدة البيانات');
   }
   const text=await r.text();return text?JSON.parse(text):{};
 }
@@ -93,8 +94,8 @@ async function getAccess(cfg, token, userId){
 }
 const roleActions={
   admin:null,
-  branch_manager:new Set(['snapshot','create_order','save_courier','disable_courier','courier_link','issue_imile','imile_label']),
-  shipping_staff:new Set(['snapshot','create_order','courier_link','issue_imile','imile_label']),
+  branch_manager:new Set(['snapshot','create_order','save_courier','disable_courier','courier_link','issue_imile','imile_label','issue_oto','oto_label']),
+  shipping_staff:new Set(['snapshot','create_order','courier_link','issue_imile','imile_label','issue_oto','oto_label']),
   warehouse:new Set(['snapshot']),
   courier:new Set(['snapshot'])
 };
@@ -109,9 +110,15 @@ async function snapshotWithUsers(cfg, token, userId){
   try{
     const sh=await request(cfg,'/rest/v1/rpc/delivery_carrier_shipments',cfg.publishable,token,{actor:userId});
     snapshot.shipments=sh.shipments||[];
+  }catch(e){snapshot.shipments=[];}
+  try{
     const ic=await request(cfg,'/rest/v1/rpc/delivery_imile_config',cfg.publishable,token,{actor:userId});
     snapshot.imile_config=ic.config||{};
-  }catch(e){snapshot.shipments=[];snapshot.imile_config={};snapshot.imile_unavailable=true;}
+  }catch(e){snapshot.imile_config={};snapshot.imile_unavailable=true;}
+  try{
+    const oc=await request(cfg,'/rest/v1/rpc/delivery_oto_config',cfg.publishable,token,{actor:userId});
+    snapshot.oto_config=oc.config||{};
+  }catch(e){snapshot.oto_config={};snapshot.oto_unavailable=true;}
   snapshot.profile=access;
   if(access.role==='admin'){
     try{const admin=await rpcAdmin(cfg,token,userId,'list_users',{});snapshot.users=admin.users||[];}
@@ -217,6 +224,92 @@ async function testImile(cfg,token,userId){
   try{await request(cfg,'/rest/v1/rpc/delivery_imile_config_save',cfg.publishable,token,{actor:userId,p_config:merged});}catch(e){/* النتيجة تصل للواجهة حتى لو تعذر حفظها */}
   return {ok:status==='connected'||status==='partial',status,message,missing:missingConnection.concat(missingConfig),tested_at:testedAt};
 }
+
+// ===== OTO: إصدار بوليصة رسمية من الخادم فقط =====
+function otoSetup(setup,order={}){
+  const carrier=(setup&&setup.carrier)||{}, cfg=(setup&&setup.config)||{};
+  const pick=(...keys)=>{for(const k of keys){const v=carrier[k]??cfg[k];if(typeof v==='string'&&v.trim())return v.trim();}return '';};
+  const config={
+    endpoint:pick('endpoint'),
+    refreshToken:pick('api_key','api_secret','login_password','refresh_token'),
+    pickupLocationCode:pick('pickup_location_code','pickupLocationCode'),
+    deliveryOptionId:pick('delivery_option_id','deliveryOptionId'),
+    countryCode:pick('country_code')||'SA',
+    currency:pick('currency')||'SAR'
+  };
+  const missing=[],missingConnection=[];
+  if(config.endpoint&&!/^https:\/\/(api\.tryoto\.com|staging-api\.tryoto\.com)(\/|$)/i.test(config.endpoint))missingConnection.push('رابط API الرسمي لـ OTO هو https://api.tryoto.com في إعدادات ربط الشركة، أو اتركه فارغاً للرابط الرسمي');
+  if(!config.refreshToken)missingConnection.push('Refresh Token من OTO (Settings ثم API Integrations ثم Connect) في خانة API Key بإعدادات ربط الشركة');
+  missing.push(...missingConnection);
+  if(!config.pickupLocationCode)missing.push('كود موقع الاستلام Pickup Location Code من حساب OTO في إعدادات OTO');
+  if(order.id){
+    if(!String(order.customer||'').trim())missing.push('اسم العميل في الطلب');
+    if(!String(order.phone||'').trim())missing.push('جوال العميل في الطلب');
+    if(!String(order.city||'').trim())missing.push('مدينة العميل في الطلب');
+    if(!String(order.street||order.address||'').trim())missing.push('عنوان العميل التفصيلي في الطلب');
+  }
+  return {config,missing,missingConnection};
+}
+function otoOrder(order){
+  const items=(Array.isArray(order.items)&&order.items.length?order.items:[{name:'طلب',quantity:1,unitPrice:Number(order.value)||0}]).map(i=>({
+    name:String(i.name||'طلب'),
+    quantity:Math.max(1,Math.round(Number(i.quantity)||1)),
+    unitPrice:Number(i.unitPrice)||0}));
+  const cod=order.payMethod==='الدفع عند الاستلام';
+  const addressText=String(order.address||'').trim();
+  return {orderId:String(order.id),payment:cod?'cod':'prepaid',
+    amount:Number(order.value)||0,
+    weight:Number(order.weight)>0?Number(order.weight):1,
+    packageCount:Math.max(1,Math.round(Number(order.parcels)||1)),items,
+    customer:String(order.customer||''),phone:String(order.phone||''),
+    city:String(order.city||''),district:String(order.district||''),
+    address:String(order.street||addressText||''),
+    postcode:/^\d{5}$/.test(addressText)?addressText:'',
+    shortAddressCode:/^[A-Za-z]{4}\d{4}$/.test(addressText)?addressText:''};
+}
+async function issueOto(cfg,token,userId,order){
+  if(!order||typeof order!=='object'||Array.isArray(order)||typeof order.id!=='string'||!order.id)fail(400,'بيانات الطلب ناقصة');
+  const setup=await request(cfg,'/rest/v1/rpc/delivery_oto_setup',cfg.publishable,token,{actor:userId});
+  const {config,missing}=otoSetup(setup,order);
+  if(missing.length)fail(400,'ربط OTO غير مكتمل، ينقص: '+missing.join('، '));
+  const reserve=await request(cfg,'/rest/v1/rpc/delivery_oto_reserve',cfg.publishable,token,{actor:userId,p_order_id:order.id,p_order_data:order});
+  if(reserve.state==='created')return {ok:true,already:true,tracking_number:reserve.tracking_number,tracking_url:reserve.tracking_url,label_url:reserve.label_url,message:'بوليصة OTO صادرة مسبقاً لهذا الطلب'};
+  if(reserve.state!=='reserved'||!reserve.fresh)fail(409,'إصدار سابق لهذا الطلب غير مؤكد النتيجة؛ تحقق من بوابة OTO برقم الطلب قبل أي إعادة إصدار');
+  let result;
+  try{result=await createOtoShipment(config,otoOrder(order));}
+  catch(e){
+    const state=e.definite?'rejected':'unknown';
+    try{await request(cfg,'/rest/v1/rpc/delivery_oto_mark',cfg.publishable,token,{actor:userId,p_order_id:order.id,p_state:state,p_error:String(e.message||e).slice(0,400)});}catch(_){}
+    if(e.definite)fail(400,'رفضت OTO الإصدار: '+String(e.message||e).slice(0,300));
+    fail(502,'نتيجة الإصدار غير مؤكدة؛ تحقق من بوابة OTO برقم الطلب قبل إعادة المحاولة');
+  }
+  await request(cfg,'/rest/v1/rpc/delivery_oto_complete',cfg.publishable,token,{actor:userId,p_order_id:order.id,p_tracking:result.trackingNumber,p_url:result.trackingUrl||'',p_pdf:result.pdfBase64||null,p_label_url:result.labelUrl||''});
+  return {ok:true,tracking_number:result.trackingNumber,tracking_url:result.trackingUrl,label_url:result.labelUrl,delivery_company:result.deliveryCompany,message:'صدرت بوليصة OTO وحُفظت'+(result.deliveryCompany?' عبر '+result.deliveryCompany:'')};
+}
+async function testOto(cfg,token,userId){
+  const setup=await request(cfg,'/rest/v1/rpc/delivery_oto_setup',cfg.publishable,token,{actor:userId});
+  const {config,missing,missingConnection}=otoSetup(setup);
+  const missingConfig=missing.filter(m=>!missingConnection.includes(m));
+  const testedAt=new Date().toISOString();
+  let status,message;
+  if(missingConnection.length){
+    status='incomplete';
+    message='ينقص لاختبار الربط: '+missingConnection.join('، ');
+  }else{
+    try{
+      const account=await testOtoConnection(config);
+      const who=account.accountName?' لحساب '+account.accountName:'';
+      if(missingConfig.length){status='partial';message='نجح اختبار ربط OTO'+who+'، وينقص لإصدار البوالص: '+missingConfig.join('، ');}
+      else{status='connected';message='نجح اختبار ربط OTO'+who+'؛ البيانات صحيحة وجاهز للإصدار';}
+    }catch(e){
+      status='failed';
+      message='فشل اختبار ربط OTO: '+String(e.message||e).slice(0,300);
+    }
+  }
+  const merged={...((setup&&setup.config)||{}),_test_status:status,_test_at:testedAt,_test_message:message};
+  try{await request(cfg,'/rest/v1/rpc/delivery_oto_config_save',cfg.publishable,token,{actor:userId,p_config:merged});}catch(e){/* النتيجة تصل للواجهة حتى لو تعذر حفظها */}
+  return {ok:status==='connected'||status==='partial',status,message,missing:missingConnection.concat(missingConfig),tested_at:testedAt};
+}
 module.exports=async function handler(req,res){
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
@@ -302,6 +395,24 @@ module.exports=async function handler(req,res){
     if(action==='test_imile'){
       return res.status(200).json(await testImile(cfg,token,user.id));
     }
+    if(action==='issue_oto'){
+      if(payload.confirm!==true)fail(400,'أكّد إصدار بوليصة OTO أولاً');
+      return res.status(200).json(await issueOto(cfg,token,user.id,payload.order));
+    }
+    if(action==='oto_label'){
+      const orderId=clean(payload.order_id,80,true);
+      return res.status(200).json(await request(cfg,'/rest/v1/rpc/delivery_oto_label',cfg.publishable,token,{actor:user.id,p_order_id:orderId}));
+    }
+    if(action==='test_oto'){
+      return res.status(200).json(await testOto(cfg,token,user.id));
+    }
+    if(action==='save_oto_config'){
+      const raw=(payload.config&&typeof payload.config==='object'&&!Array.isArray(payload.config))?payload.config:{};
+      const config={};
+      for(const k of ['pickup_location_code','delivery_option_id','country_code','currency'])config[k]=clean(raw[k],200);
+      if(config.delivery_option_id&&!/^\d+$/.test(config.delivery_option_id))fail(400,'رقم خيار التوصيل يجب أن يكون أرقاماً أو فارغاً لاختيار الأرخص');
+      return res.status(200).json(await request(cfg,'/rest/v1/rpc/delivery_oto_config_save',cfg.publishable,token,{actor:user.id,p_config:config}));
+    }
     if(action==='save_imile_config'){
       const raw=(payload.config&&typeof payload.config==='object'&&!Array.isArray(payload.config))?payload.config:{};
       const config={};
@@ -311,12 +422,13 @@ module.exports=async function handler(req,res){
     }
     const cleanPayload=validate(action,payload);
     const result=adminActions.has(action)?await rpcAdmin(cfg,token,user.id,action,cleanPayload):await rpc(cfg,token,user.id,action,cleanPayload);
-    if((action==='save_carrier'||action==='create_carrier')&&cleanPayload.code==='imile'){
+    if((action==='save_carrier'||action==='create_carrier')&&['imile','oto'].includes(cleanPayload.code)){
       // تغيير بيانات الربط يلغي نتيجة اختبار سابق.
       try{
-        const ic=await request(cfg,'/rest/v1/rpc/delivery_imile_config',cfg.publishable,token,{actor:user.id});
+        const code=cleanPayload.code;
+        const ic=await request(cfg,'/rest/v1/rpc/delivery_'+code+'_config',cfg.publishable,token,{actor:user.id});
         const cfgNow={...(ic.config||{})};delete cfgNow._test_status;delete cfgNow._test_at;delete cfgNow._test_message;
-        await request(cfg,'/rest/v1/rpc/delivery_imile_config_save',cfg.publishable,token,{actor:user.id,p_config:cfgNow});
+        await request(cfg,'/rest/v1/rpc/delivery_'+code+'_config_save',cfg.publishable,token,{actor:user.id,p_config:cfgNow});
       }catch(e){/* لا يفشل الحفظ بسبب تصفير حالة الاختبار */}
     }
     return res.status(200).json(result);
