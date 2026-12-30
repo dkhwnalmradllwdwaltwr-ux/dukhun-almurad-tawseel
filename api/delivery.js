@@ -1,5 +1,5 @@
 'use strict';
-// Vercel serverless API. All privileged keys are server-only environment variables.
+// Vercel serverless API. Database access follows the signed-in manager's JWT and RLS.
 const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','create_carrier']);
 function fail(status, message) { const e = new Error(message); e.status=status; throw e; }
 function clean(value,max=200,required=false){
@@ -32,10 +32,10 @@ function validate(op,p){
   if(op==='create_carrier'){const code=clean(p.code,32,true);if(!/^[a-z][a-z0-9_-]{1,31}$/.test(code))fail(400,'رمز الشركة غير صالح');return {code,name:clean(p.name,150,true)};}
 }
 function config(){
-  const url=process.env.SUPABASE_URL, publishable=process.env.SUPABASE_PUBLISHABLE_KEY, service=process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if(!url||!publishable||!service)fail(503,'الخادم غير مهيأ بعد');
+  const url=process.env.SUPABASE_URL, publishable=process.env.SUPABASE_PUBLISHABLE_KEY;
+  if(!url||!publishable)fail(503,'الخادم غير مهيأ بعد');
   const parsed=new URL(url);if(parsed.protocol!=='https:')fail(503,'إعداد الخادم غير صالح');
-  return {url:parsed.origin,publishable,service};
+  return {url:parsed.origin,publishable};
 }
 async function request(cfg,path,key,token,body){
   const r=await fetch(cfg.url+path,{method:body===undefined?'GET':'POST',headers:{apikey:key,...(token?{Authorization:'Bearer '+token}:{}),'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
@@ -43,7 +43,7 @@ async function request(cfg,path,key,token,body){
   return r.json();
 }
 function getCookie(req){return (req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith('dm_session='))?.slice(11)||'';}
-async function rpc(cfg, userId, op, payload){return request(cfg,'/rest/v1/rpc/delivery_backend',cfg.service,cfg.service,{actor:userId,op,payload});}
+async function rpc(cfg, token, userId, op, payload){return request(cfg,'/rest/v1/rpc/delivery_backend',cfg.publishable,token,{actor:userId,op,payload});}
 module.exports=async function handler(req,res){
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
@@ -62,7 +62,7 @@ module.exports=async function handler(req,res){
       const email=clean(payload.email,254,true),password=payload.password;
       if(typeof password!=='string'||!password.length||password.length>1024)fail(400,'كلمة المرور غير صالحة');
       const auth=await request(cfg,'/auth/v1/token?grant_type=password',cfg.publishable,null,{email,password});
-      const snapshot=await rpc(cfg,auth.user.id,'snapshot',{});
+      const snapshot=await rpc(cfg,auth.access_token,auth.user.id,'snapshot',{});
       const age=Math.min(Math.max(Number(auth.expires_in)||0,0),3600);
       if(!age||!auth.access_token)fail(502,'تعذر بدء الجلسة');
       res.setHeader('Set-Cookie','dm_session='+auth.access_token+'; Path=/api; HttpOnly; Secure; SameSite=Strict; Max-Age='+age);
@@ -71,7 +71,7 @@ module.exports=async function handler(req,res){
     if(!actions.has(action))fail(400,'العملية غير متاحة');
     const token=getCookie(req);if(!token)fail(401,'سجل الدخول أولاً');
     const user=await request(cfg,'/auth/v1/user',cfg.publishable,token);
-    const result=await rpc(cfg,user.id,action,validate(action,payload));
+    const result=await rpc(cfg,token,user.id,action,validate(action,payload));
     return res.status(200).json(result);
   } catch(e){return res.status(e.status||500).json({error:e.status?e.message:'تعذر الاتصال بالخادم'});}
 };
