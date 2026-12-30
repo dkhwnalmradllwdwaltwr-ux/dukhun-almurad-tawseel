@@ -12,7 +12,7 @@ const titles={
   settings:"الإعدادات"
 };
 
-let orders=[], couriers=[], branches=[], carriers=[], settings={}, users=[], profile=null, usersUnavailable=false, editingCourierId=null, editingCarrierCode=null, editingBranchId=null, editingUserId=null;
+let orders=[], couriers=[], branches=[], carriers=[], settings={}, users=[], shipments=[], imileConfig={}, imileUnavailable=false, currentPage='dashboard', profile=null, usersUnavailable=false, editingCourierId=null, editingCarrierCode=null, editingBranchId=null, editingUserId=null;
 
 // ===== اللغة عربي/إنجليزي =====
 let lang=localStorage.getItem('dm_lang')||'ar';
@@ -53,7 +53,7 @@ const EN={
 "التقارير والإحصائيات":"Reports & statistics","تم الحفظ في قاعدة البيانات":"Saved to database",
 "إنشاء طلب شحن جديد":"Create new shipment","حفظ الطلب":"Save order","إضافة صنف":"Add item","＋ إضافة صنف":"＋ Add item","حذف الصنف":"Remove item",
 "اسم الصنف *":"Item name *","الكمية *":"Quantity *","سعر الوحدة (ر.س) *":"Unit price (SAR) *","إجمالي الصنف (ر.س)":"Line total (SAR)",
-"ر.س":"SAR","ر.س/وحدة":"SAR/unit","رابط البوليصة":"Waybill link","تم استلامه":"Received","تم تسليمه":"Delivered","تم رفضه":"Rejected","بوليصة توصيل":"Delivery waybill"
+"ر.س":"SAR","ر.س/وحدة":"SAR/unit","رابط البوليصة":"Waybill link","إصدار بوليصة iMile":"Issue iMile waybill","بوليصة iMile PDF":"iMile waybill PDF","تتبع iMile":"Track iMile","رقم التتبع":"Tracking number","تم استلامه":"Received","تم تسليمه":"Delivered","تم رفضه":"Rejected","بوليصة توصيل":"Delivery waybill"
 };
 function tr(text){
   if(lang!=='en'||typeof text!=='string')return text;
@@ -89,7 +89,7 @@ async function api(action,payload={}){
   if(!response.ok)throw new Error(data.error||'تعذر الاتصال بالخادم');
   return data;
 }
-function applySnapshot(data){orders=data.orders||[];couriers=data.couriers||[];branches=data.branches||[];carriers=data.carriers||[];settings=data.settings||{};users=data.users||[];usersUnavailable=!!data.users_unavailable;if(data.profile){profile=data.profile;const pill=document.getElementById('user-pill');if(pill)pill.textContent='● '+(profile.name||roleLabel(profile.role));}}
+function applySnapshot(data){orders=data.orders||[];couriers=data.couriers||[];branches=data.branches||[];carriers=data.carriers||[];settings=data.settings||{};users=data.users||[];shipments=data.shipments||[];imileConfig=data.imile_config||{};imileUnavailable=!!data.imile_unavailable;usersUnavailable=!!data.users_unavailable;if(data.profile){profile=data.profile;const pill=document.getElementById('user-pill');if(pill)pill.textContent='● '+(profile.name||roleLabel(profile.role));}}
 async function refreshData(){applySnapshot(await api('snapshot'));}
 async function mutate(action,payload,page){
   try{await api(action,payload);await refreshData();toast('تم الحفظ في قاعدة البيانات');render(page);}
@@ -345,7 +345,7 @@ function prefillRepeatOrder(form,original){
   document.getElementById('repeatNotice').textContent='تم نسخ بيانات الطلب '+original.id+'؛ راجع الأصناف وطريقة الدفع وقيمة الطلب ثم احفظ لإنشاء شحنة مستقلة.';
 }
 function render(page,repeatSource=null){renderPage(page,repeatSource);translatePage();}
-function renderPage(page,repeatSource=null){
+function renderPage(page,repeatSource=null){currentPage=page;
   document.getElementById('page-title').textContent = titles[page];
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
   let c = document.getElementById('content');
@@ -445,7 +445,7 @@ function renderPage(page,repeatSource=null){
     const state=cr=>cr.code==='local'?'توصيل داخلي':cr.enabled?'متصل':(cr.has_api_key||cr.has_api_secret||cr.has_login_password?'بيانات محفوظة — بانتظار اختبار الربط':'غير مفعّل — يحتاج بيانات الربط');
     c.innerHTML=`<div class="panel"><div class="panel-head"><h3>شركات الشحن والربط</h3><button class="btn primary" type="button" onclick="addCarrier()">＋ إضافة شركة شحن</button></div>
       <div class="branch-list">${carriers.map((cr,i)=>`<div class="branch"><b>${escapeItemHtml(cr.name)}</b><p>${escapeItemHtml(cr.code)} · ${state(cr)}</p>${cr.code==='local'?'<small class="muted">بوليصة بشعار دخون المراد</small>':`<button class="btn secondary" type="button" onclick="openCarrier(${i})">إعدادات الربط / تعديل</button>`}</div>`).join('')}</div>
-      ${(selected||isNew)?`<div class="form-card" style="margin-top:18px"><h3>${isNew?'إضافة شركة شحن جديدة':'إعدادات ربط '+escapeItemHtml(selected.name)}</h3><p class="muted">يمكن حفظ بيانات الشركة الآن. لا تُرسل طلبات للشركة قبل تطوير الموصل واختباره.</p>
+      ${(selected||isNew)?`<div class="form-card" style="margin-top:18px"><h3>${isNew?'إضافة شركة شحن جديدة':'إعدادات ربط '+escapeItemHtml(selected.name)}</h3><p class="muted">${selected&&selected.code==='imile'?'ربط iMile موصّل: احفظ بيانات الربط هنا وإعدادات iMile تحتها، ثم أصدر البوليصة من جدول الطلبات.':'يمكن حفظ بيانات الشركة الآن. لا تُرسل طلبات للشركة قبل تطوير الموصل واختباره.'}</p>
       <form id="carrierForm" class="fields">
       <div class="field"><label>اسم الشركة *</label><input name="name" required maxlength="150" value="${escapeItemHtml(selected?.name||'')}"></div>
       <div class="field"><label>رمز الشركة بالإنجليزية *</label><input name="code" required pattern="[a-z][a-z0-9_-]{1,31}" maxlength="32" value="${escapeItemHtml(selected?.code||'')}" ${selected?'readonly':''} dir="ltr" placeholder="imile"></div>
@@ -457,12 +457,33 @@ function renderPage(page,repeatSource=null){
       <div class="field"><label>API Secret</label><input name="api_secret" type="password" autocomplete="new-password" maxlength="4096" placeholder="${selected?.has_api_secret?'محفوظ — اتركه فارغًا للإبقاء عليه':'إن وُجد'}"></div>
       <p class="muted span2">تُحفظ المفاتيح مشفّرة ولا تُعرض مجددًا. اترك خانات الأسرار فارغة إذا لم ترغب باستبدالها.</p>
       <div class="span2 actions"><button class="btn primary" type="submit">حفظ بيانات الربط</button><button class="btn secondary" type="button" onclick="closeCarrier()">إلغاء</button></div>
-      </form></div>`:''}</div>`;
+      </form>
+      ${selected&&selected.code==='imile'?`<form id="imileConfigForm" class="fields" style="margin-top:18px">
+      <h3 class="span2">إعدادات إصدار iMile</h3>
+      ${imileUnavailable?'<p class="muted span2">يلزم تنفيذ ملف SQL الخاص بربط iMile في Supabase أولاً.</p>':''}
+      <div class="field"><label>كود منتج الشحن من iMile *</label><input name="product_code" required maxlength="200" dir="ltr" value="${escapeItemHtml(imileConfig.product_code||'')}"></div>
+      <div class="field"><label>كود سيناريو عنوان الإرجاع *</label><input name="return_situation_type" required maxlength="200" dir="ltr" value="${escapeItemHtml(imileConfig.return_situation_type||'')}"></div>
+      <div class="field"><label>كود الدولة</label><input name="country_code" maxlength="200" dir="ltr" value="${escapeItemHtml(imileConfig.country_code||'SA')}"></div>
+      <div class="field"><label>نوع البضاعة</label><select name="goods_type">${['Normal','Sensitive','Battery','PureBattery','File','Parcel'].map(g=>`<option ${imileConfig.goods_type===g?'selected':''}>${g}</option>`).join('')}</select></div>
+      <div class="field"><label>اسم المرسل *</label><input name="sender_name" required maxlength="200" value="${escapeItemHtml(imileConfig.sender_name||settings.company_name||'')}"></div>
+      <div class="field"><label>جوال المرسل *</label><input name="sender_phone" required maxlength="200" dir="ltr" value="${escapeItemHtml(imileConfig.sender_phone||settings.support_phone||'')}"></div>
+      <div class="field"><label>مدينة المرسل *</label><input name="sender_city" required maxlength="200" value="${escapeItemHtml(imileConfig.sender_city||'الرياض')}"></div>
+      <div class="field"><label>الرمز البريدي للمرسل *</label><input name="sender_postal" required maxlength="200" dir="ltr" value="${escapeItemHtml(imileConfig.sender_postal||'')}"></div>
+      <div class="field span2"><label>عنوان المرسل *</label><input name="sender_address" required maxlength="500" value="${escapeItemHtml(imileConfig.sender_address||settings.sender_address||'')}"></div>
+      <div class="field"><label>حي المرسل</label><input name="sender_area" maxlength="200" value="${escapeItemHtml(imileConfig.sender_area||'')}"></div>
+      <div class="field"><label>رمز بريدي افتراضي للعميل</label><input name="receiver_postal_default" maxlength="200" dir="ltr" value="${escapeItemHtml(imileConfig.receiver_postal_default||'')}"></div>
+      <div class="span2 actions"><button class="btn primary" type="submit">حفظ إعدادات iMile</button></div>
+      </form>`:''}
+      </div>`:''}</div>`;
+    const imileForm=document.getElementById('imileConfigForm');
+    if(imileForm)imileForm.onsubmit=async e=>{e.preventDefault();const btn=imileForm.querySelector('button[type=submit]');btn.disabled=true;
+      try{await api('save_imile_config',{config:Object.fromEntries(new FormData(imileForm))});await refreshData();render('carriers');toast('تم حفظ إعدادات iMile');}
+      catch(e){toast(e.message);}finally{btn.disabled=false;}};
     const form=document.getElementById('carrierForm');
     if(form)form.onsubmit=async e=>{
       e.preventDefault();const payload=Object.fromEntries(new FormData(form)),btn=form.querySelector('button[type=submit]');
       btn.disabled=true;
-      try{await api(isNew?'create_carrier':'save_carrier',payload);form.elements.login_password.value='';form.elements.api_key.value='';form.elements.api_secret.value='';await refreshData();editingCarrierCode=payload.code;render('carriers');toast('تم حفظ بيانات الشركة — الربط الخارجي بانتظار الاختبار');}
+      try{await api(isNew?'create_carrier':'save_carrier',payload);form.elements.login_password.value='';form.elements.api_key.value='';form.elements.api_secret.value='';await refreshData();editingCarrierCode=payload.code;render('carriers');toast(selected&&selected.code==='imile'?'تم حفظ بيانات ربط iMile':'تم حفظ بيانات الشركة — الربط الخارجي بانتظار الاختبار');}
       catch(e){toast(e.message);}finally{btn.disabled=false;}
     };
   }
@@ -505,6 +526,34 @@ translatePage();
 function addCarrier(){editingCarrierCode='__new';render('carriers');document.getElementById('carrierForm')?.scrollIntoView({behavior:'smooth',block:'start'});}
 function openCarrier(i){editingCarrierCode=carriers[i]?.code||null;render('carriers');document.getElementById('carrierForm')?.scrollIntoView({behavior:'smooth',block:'start'});}
 function closeCarrier(){editingCarrierCode=null;render('carriers');}
+
+function shipmentFor(orderId){return shipments.find(x=>x.order_id===orderId&&x.carrier_code==='imile');}
+function isImileOrder(o){return /imile|ايميل|آي\s*ميل/i.test(String(o.carrier||''))||carriers.some(c=>c.code==='imile'&&c.name===o.carrier);}
+async function issueImile(id){
+  const o=orders.find(x=>x.id===id);if(!o)return;
+  if(!confirm('إصدار بوليصة iMile رسمية لهذا الطلب؟ قد تُحتسب رسوم شحن على حساب الشركة.'))return;
+  try{
+    const data=await api('issue_imile',{order:o,confirm:true});
+    toast((data.message||'صدرت بوليصة iMile')+' — رقم التتبع: '+(data.tracking_number||'—'));
+    await refreshData();render(currentPage);
+  }catch(e){toast(e.message);}
+}
+async function downloadImileLabel(id){
+  try{
+    const data=await api('imile_label',{order_id:id});
+    const bytes=Uint8Array.from(atob(data.pdf_base64),c=>c.charCodeAt(0));
+    const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+    const a=document.createElement('a');a.href=url;a.download='imile-'+(data.tracking_number||id)+'.pdf';a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),4000);
+  }catch(e){toast(e.message);}
+}
+function imileCell(o){
+  const sh=shipmentFor(o.id);
+  if(sh&&sh.state==='created')return `<div style="margin-top:4px"><small>رقم التتبع: <b dir="ltr">${escapeItemHtml(sh.tracking_number||'—')}</b></small><br><a class="btn secondary" style="padding:4px 8px;font-size:12px" target="_blank" rel="noopener" href="${escapeItemHtml(sh.tracking_url||'https://www.imile.com/SA-en/track')}">تتبع iMile</a> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="downloadImileLabel('${escapeItemHtml(o.id)}')">بوليصة iMile PDF</button></div>`;
+  if(sh&&(sh.state==='reserved'||sh.state==='unknown'))return `<div style="margin-top:4px"><small style="color:#b45309">إصدار iMile غير مؤكد؛ تحقق من بوابة iMile قبل إعادة الإصدار</small></div>`;
+  if(isImileOrder(o))return ` <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px" onclick="issueImile('${escapeItemHtml(o.id)}')">إصدار بوليصة iMile</button>`;
+  return '';
+}
 function ordersTable(list){
-  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${escapeItemHtml(o.id)}</td><td>${escapeItemHtml(o.customer)}</td><td>${escapeItemHtml(o.phone)}</td><td>${escapeItemHtml(o.city||'—')}</td><td>${escapeItemHtml(o.district||'—')}</td><td>${escapeItemHtml(o.street||'—')}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${escapeItemHtml(o.courierName||o.carrier)}</td><td><span class="status ${o.status==='تم تسليمه'?'green':o.status==='تم رفضه'?'':'blue'}" ${o.status==='تم رفضه'?'style="background:#fdecec;color:#b91c1c"':''}>${escapeItemHtml(o.status)}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="repeatOrder(${orders.indexOf(o)})">تكرار الطلب</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${escapeItemHtml(o.id)}')">PDF 10×15</button> <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(o.id)}','a4')">PDF A4</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="copyWaybillLink('${escapeItemHtml(o.id)}')">رابط البوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${escapeItemHtml(o.id)}')">واتساب</button></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${escapeItemHtml(o.id)}</td><td>${escapeItemHtml(o.customer)}</td><td>${escapeItemHtml(o.phone)}</td><td>${escapeItemHtml(o.city||'—')}</td><td>${escapeItemHtml(o.district||'—')}</td><td>${escapeItemHtml(o.street||'—')}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${escapeItemHtml(o.courierName||o.carrier)}</td><td><span class="status ${o.status==='تم تسليمه'?'green':o.status==='تم رفضه'?'':'blue'}" ${o.status==='تم رفضه'?'style="background:#fdecec;color:#b91c1c"':''}>${escapeItemHtml(o.status)}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="repeatOrder(${orders.indexOf(o)})">تكرار الطلب</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${escapeItemHtml(o.id)}')">PDF 10×15</button> <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(o.id)}','a4')">PDF A4</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="copyWaybillLink('${escapeItemHtml(o.id)}')">رابط البوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${escapeItemHtml(o.id)}')">واتساب</button>${imileCell(o)}</td></tr>`).join('')}</tbody></table></div>`;
 }
