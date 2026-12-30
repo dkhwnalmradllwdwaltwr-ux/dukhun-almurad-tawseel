@@ -10,10 +10,32 @@
     <img class="login-logo" src="dukhoun-logo.png" alt="شعار دخون المراد">
     <div class="gold-line"></div>
     <h1>توصيل دخون المراد</h1><p>نظام إدارة الشحن والطلبات والتوصيل</p>
-    <label>البريد الإلكتروني</label><input id="username" type="email" autocomplete="username" placeholder="البريد الإلكتروني">
-    <label>كلمة المرور</label><input id="password" type="password" placeholder="أدخل كلمة المرور" autocomplete="current-password">
-    <button class="primary full" onclick="login()">تسجيل الدخول</button>
-    <div class="login-help">تسجيل الدخول بحساب المدير المعتمد</div>
+    <div id="auth-message" class="login-help" role="status" aria-live="polite"></div>
+    <div id="login-form">
+      <label>البريد الإلكتروني</label><input id="username" type="email" autocomplete="username" placeholder="البريد الإلكتروني">
+      <label>كلمة المرور</label><input id="password" type="password" placeholder="أدخل كلمة المرور" autocomplete="current-password">
+      <button id="login-btn" class="primary full" onclick="login()">تسجيل الدخول</button>
+      <div class="login-help"><button type="button" class="link-btn" onclick="showAuth('reset')">نسيت كلمة المرور؟</button></div>
+      <div class="login-help">ليس لديك حساب؟ <button type="button" class="link-btn" onclick="showAuth('signup')">إنشاء حساب جديد</button></div>
+    </div>
+    <div id="signup-form" class="hidden">
+      <label>الاسم</label><input id="signup-name" type="text" autocomplete="name" placeholder="الاسم الكامل">
+      <label>البريد الإلكتروني</label><input id="signup-email" type="email" autocomplete="email" placeholder="البريد الإلكتروني">
+      <label>كلمة المرور</label><input id="signup-password" type="password" autocomplete="new-password" placeholder="8 أحرف على الأقل">
+      <button id="signup-btn" class="primary full" onclick="signup()">إنشاء الحساب</button>
+      <div class="login-help">لديك حساب؟ <button type="button" class="link-btn" onclick="showAuth('login')">تسجيل الدخول</button></div>
+    </div>
+    <div id="reset-form" class="hidden">
+      <label>البريد الإلكتروني</label><input id="reset-email" type="email" autocomplete="email" placeholder="البريد الإلكتروني">
+      <button id="reset-btn" class="primary full" onclick="resetPassword()">إرسال رابط الاسترجاع</button>
+      <div class="login-help"><button type="button" class="link-btn" onclick="showAuth('login')">عودة لتسجيل الدخول</button></div>
+    </div>
+    <div id="new-password-form" class="hidden">
+      <label>كلمة المرور الجديدة</label><input id="new-password" type="password" autocomplete="new-password" placeholder="8 أحرف على الأقل">
+      <button id="new-password-btn" class="primary full" onclick="setNewPassword()">حفظ كلمة المرور الجديدة</button>
+    </div>
+    <div class="login-help">سجل دخولك بحسابك حسب صلاحيتك، أو أنشئ حساباً جديداً وسيُفعّله المدير</div>
+    <div class="login-help"><select id="language-login" aria-label="اللغة / Language" onchange="setLanguage(this.value)"><option value="ar">العربية</option><option value="en">English</option></select></div>
   </div>
 </div>
 <div id="app" class="app hidden">
@@ -36,7 +58,7 @@
   </aside>
   <main class="main">
     <header class="topbar"><div><div class="eyebrow">منصة العمليات اللوجستية</div><h2 id="page-title">لوحة التحكم</h2></div>
-      <div class="top-actions"><select id="language" aria-label="اللغة"><option>العربية</option><option>English (قريباً)</option></select><span class="user-pill">● المدير العام</span><button class="logout" onclick="logout()">خروج</button></div>
+      <div class="top-actions"><select id="language" aria-label="اللغة / Language" onchange="setLanguage(this.value)"><option value="ar">العربية</option><option value="en">English</option></select><span class="user-pill" id="user-pill">● المدير العام</span><button class="logout" onclick="logout()">خروج</button></div>
     </header>
     <section class="content" id="content"></section>
     <footer>© توصيل دخون المراد — جميع الحقوق محفوظة</footer>

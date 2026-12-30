@@ -12,14 +12,84 @@ const titles={
   settings:"الإعدادات"
 };
 
-let orders=[], couriers=[], branches=[], carriers=[], settings={}, editingCourierId=null, editingCarrierCode=null;
+let orders=[], couriers=[], branches=[], carriers=[], settings={}, users=[], profile=null, usersUnavailable=false, editingCourierId=null, editingCarrierCode=null, editingBranchId=null, editingUserId=null;
+
+// ===== اللغة عربي/إنجليزي =====
+let lang=localStorage.getItem('dm_lang')||'ar';
+const EN={
+"توصيل دخون المراد":"Dukhoon Al-Murad Delivery","نظام إدارة الشحن والطلبات والتوصيل":"Shipping, orders and delivery management",
+"البريد الإلكتروني":"Email","كلمة المرور":"Password","أدخل كلمة المرور":"Enter password","تسجيل الدخول":"Sign in",
+"نسيت كلمة المرور؟":"Forgot password?","ليس لديك حساب؟":"No account?","إنشاء حساب جديد":"Create new account",
+"الاسم":"Name","الاسم الكامل":"Full name","8 أحرف على الأقل":"At least 8 characters","إنشاء الحساب":"Create account",
+"لديك حساب؟":"Already have an account?","إرسال رابط الاسترجاع":"Send reset link","عودة لتسجيل الدخول":"Back to sign in",
+"كلمة المرور الجديدة":"New password","حفظ كلمة المرور الجديدة":"Save new password",
+"سجل دخولك بحسابك حسب صلاحيتك، أو أنشئ حساباً جديداً وسيُفعّله المدير":"Sign in with your account according to your role, or create a new account to be activated by the manager",
+"إدارة الشحن والتوصيل":"Shipping & delivery management","القائمة الرئيسية":"Main menu","لوحة التحكم":"Dashboard",
+"الطلبات الجديدة":"New orders","جميع الطلبات":"All orders","إنشاء طلب شحن":"Create shipment","المناديب":"Couriers",
+"شركات الشحن والربط":"Carriers & integration","الفروع والمستودعات":"Branches & warehouses","التقارير":"Reports",
+"المستخدمون والصلاحيات":"Users & permissions","الإعدادات":"Settings","نسخة تطوير · الربط الخارجي غير مفعّل":"Development version · external integration off",
+"منصة العمليات اللوجستية":"Logistics operations platform","● المدير العام":"● General manager","خروج":"Sign out",
+"© توصيل دخون المراد — جميع الحقوق محفوظة":"© Dukhoon Al-Murad Delivery — All rights reserved",
+"أهلاً بك في توصيل دخون المراد":"Welcome to Dukhoon Al-Murad Delivery","إدارة عملياتك اللوجستية من مكان واحد":"Manage your logistics from one place",
+"تابع الطلبات والفروع والمناديب وشركات الشحن.":"Track orders, branches, couriers and carriers.","إعدادات المدير العام":"General manager settings",
+"قيد التوصيل":"In transit","المناديب المسجلون":"Registered couriers","الفروع النشطة":"Active branches","عرض التفاصيل":"View details",
+"آخر الطلبات":"Latest orders","إنشاء طلب جديد":"Create new order","لا توجد طلبات بعد. ابدأ بإنشاء أول طلب شحن.":"No orders yet. Create your first shipment.",
+"رقم الطلب":"Order no.","العميل":"Customer","الجوال":"Mobile","المدينة":"City","الحي":"District","الشارع":"Street","الأصناف":"Items",
+"قيمة الطلب (ر.س)":"Order value (SAR)","المندوب":"Courier","الحالة":"Status","إجراءات":"Actions","تكرار الطلب":"Repeat order","واتساب":"WhatsApp",
+"جديد":"New","＋ إنشاء طلب":"＋ Create order","لا توجد طلبات للعرض حالياً.":"No orders to show.",
+"إضافة مندوب جديد":"Add courier","تعديل بيانات المندوب":"Edit courier","اسم المندوب *":"Courier name *","رقم الجوال (واتساب) *":"Mobile (WhatsApp) *",
+"المنطقة / التغطية":"Area / coverage","حفظ التعديل":"Save changes","＋ إضافة المندوب":"＋ Add courier","إلغاء التعديل":"Cancel edit",
+"قائمة المناديب":"Couriers list","تعديل":"Edit","حذف":"Delete","لا يوجد مناديب مسجلون بعد. أضف أول مندوب من النموذج أعلاه.":"No couriers yet. Add the first one above.",
+"＋ إضافة فرع":"＋ Add branch","إضافة فرع جديد":"Add branch","تعديل الفرع":"Edit branch","اسم الفرع *":"Branch name *","المدينة *":"City *",
+"حفظ الفرع":"Save branch","إلغاء":"Cancel","لا توجد فروع بعد. أضف أول فرع من النموذج أعلاه.":"No branches yet. Add the first one above.",
+"إضافة مستخدم":"Add user","تعديل المستخدم":"Edit user","اسم المستخدم *":"User name *","البريد الإلكتروني *":"Email *","الصلاحية":"Role",
+"مدير عام":"General manager","مدير فرع":"Branch manager","موظف شحن":"Shipping staff","مسؤول مستودع":"Warehouse manager","مندوب":"Courier",
+"مفعّل":"Enabled","موقوف":"Disabled","تفعيل":"Enable","إيقاف":"Disable","حفظ المستخدم":"Save user",
+"لا يوجد مستخدمون بعد.":"No users yet.","الاسم":"Name",
+"المستخدم ينشئ حسابه أولاً من صفحة الدخول (إنشاء حساب جديد) بنفس الإيميل، ثم تضيفه هنا لتفعيله وضبط صلاحيته.":"The user first creates an account on the sign-in page with the same email, then you add them here to activate and set their role.",
+"إدارة المستخدمين غير مفعّلة في قاعدة البيانات بعد؛ يلزم تنفيذ ملف SQL المرفق في Supabase.":"User management is not enabled in the database yet; run the attached SQL file in Supabase.",
+"إعدادات النظام":"System settings","اسم الشركة *":"Company name *","رقم التواصل":"Contact number","عنوان المرسل":"Sender address",
+"حفظ الإعدادات":"Save settings","إدارة شركات الشحن":"Manage carriers","إدارة الفروع":"Manage branches",
+"التقارير والإحصائيات":"Reports & statistics","تم الحفظ في قاعدة البيانات":"Saved to database",
+"إنشاء طلب شحن جديد":"Create new shipment","حفظ الطلب":"Save order","إضافة صنف":"Add item","＋ إضافة صنف":"＋ Add item","حذف الصنف":"Remove item",
+"اسم الصنف *":"Item name *","الكمية *":"Quantity *","سعر الوحدة (ر.س) *":"Unit price (SAR) *","إجمالي الصنف (ر.س)":"Line total (SAR)",
+"ر.س":"SAR","ر.س/وحدة":"SAR/unit"
+};
+function tr(text){
+  if(lang!=='en'||typeof text!=='string')return text;
+  const key=text.trim();
+  if(EN[key])return text.replace(key,EN[key]);
+  let out=text;
+  for(const [ar,en] of Object.entries(EN)) if(out.includes(ar)) out=out.split(ar).join(en);
+  return out;
+}
+function translatePage(){
+  document.documentElement.lang=lang;
+  document.documentElement.dir=lang==='en'?'ltr':'rtl';
+  document.title=tr('توصيل دخون المراد');
+  for(const id of ['language','language-login']){const el=document.getElementById(id);if(el)el.value=lang;}
+  if(lang!=='en')return;
+  const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+  const nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+  for(const n of nodes){const t=tr(n.nodeValue);if(t!==n.nodeValue)n.nodeValue=t;}
+  document.querySelectorAll('[placeholder]').forEach(el=>{el.placeholder=tr(el.placeholder);});
+}
+function setLanguage(value){
+  lang=value==='en'?'en':'ar';
+  localStorage.setItem('dm_lang',lang);
+  if(lang==='ar'){location.reload();return;}
+  translatePage();
+  const active=document.querySelector('.nav-item.active');
+  if(active&&!document.getElementById('app').classList.contains('hidden'))render(active.dataset.page);
+}
+
 async function api(action,payload={}){
   const response=await fetch('/api/delivery',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({action,payload})});
   const data=await response.json();
   if(!response.ok)throw new Error(data.error||'تعذر الاتصال بالخادم');
   return data;
 }
-function applySnapshot(data){orders=data.orders||[];couriers=data.couriers||[];branches=data.branches||[];carriers=data.carriers||[];settings=data.settings||{};}
+function applySnapshot(data){orders=data.orders||[];couriers=data.couriers||[];branches=data.branches||[];carriers=data.carriers||[];settings=data.settings||{};users=data.users||[];usersUnavailable=!!data.users_unavailable;if(data.profile){profile=data.profile;const pill=document.getElementById('user-pill');if(pill)pill.textContent='● '+(profile.name||roleLabel(profile.role));}}
 async function refreshData(){applySnapshot(await api('snapshot'));}
 async function mutate(action,payload,page){
   try{await api(action,payload);await refreshData();toast('تم الحفظ في قاعدة البيانات');render(page);}
@@ -77,14 +147,50 @@ function normalizePhone(p){
   return d;
 }
 
+let recoveryToken='';
+function showAuth(view){
+  for(const v of ['login','signup','reset','new-password'])document.getElementById(v+'-form').classList.toggle('hidden',v!==view);
+}
+function authMessage(msg){document.getElementById('auth-message').textContent=msg;}
 async function login(){
-  const btn=document.querySelector('#login button');btn.disabled=true;
+  const btn=document.getElementById('login-btn');btn.disabled=true;authMessage('');
   try{applySnapshot(await api('login',{email:document.getElementById('username').value,password:document.getElementById('password').value}));
     document.getElementById('password').value='';
     document.getElementById('login').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');render('dashboard');
-  }catch(e){alert(e.message);}finally{btn.disabled=false;}
+  }catch(e){authMessage(e.message);}finally{btn.disabled=false;}
 }
+async function signup(){
+  const btn=document.getElementById('signup-btn');btn.disabled=true;authMessage('');
+  try{
+    const data=await api('signup',{name:document.getElementById('signup-name').value,email:document.getElementById('signup-email').value,password:document.getElementById('signup-password').value});
+    document.getElementById('signup-password').value='';
+    showAuth('login');authMessage(data.message);
+  }catch(e){authMessage(e.message);}finally{btn.disabled=false;}
+}
+async function resetPassword(){
+  const btn=document.getElementById('reset-btn');btn.disabled=true;authMessage('');
+  try{
+    const data=await api('reset_password',{email:document.getElementById('reset-email').value});
+    showAuth('login');authMessage(data.message);
+  }catch(e){authMessage(e.message);}finally{btn.disabled=false;}
+}
+async function setNewPassword(){
+  const btn=document.getElementById('new-password-btn');btn.disabled=true;authMessage('');
+  try{
+    const data=await api('update_password',{access_token:recoveryToken,password:document.getElementById('new-password').value});
+    recoveryToken='';document.getElementById('new-password').value='';
+    showAuth('login');authMessage(data.message);
+  }catch(e){authMessage(e.message);}finally{btn.disabled=false;}
+}
+(function initRecovery(){
+  const hash=new URLSearchParams(location.hash.slice(1));
+  if(hash.get('type')==='recovery'&&hash.get('access_token')){
+    recoveryToken=hash.get('access_token');
+    history.replaceState(null,'',location.pathname+location.search);
+    showAuth('new-password');authMessage('أدخل كلمة مرور جديدة لحسابك');
+  }
+})();
 async function logout(){
   try{await api('logout');}catch(e){alert('تعذر إنهاء جلسة الخادم. حاول مرة أخرى.');return;}
   orders=[];couriers=[];branches=[];carriers=[];
@@ -94,7 +200,7 @@ document.querySelectorAll('.nav-item').forEach(b=>b.addEventListener('click',()=
 
 function toast(msg){
   let t = document.getElementById('toast');
-  t.textContent = msg;
+  t.textContent = tr(msg);
   t.style.display = 'block';
   setTimeout(()=>t.style.display='none',2600);
 }
@@ -168,7 +274,8 @@ function prefillRepeatOrder(form,original){
   }
   document.getElementById('repeatNotice').textContent='تم نسخ بيانات الطلب '+original.id+'؛ راجع الأصناف وطريقة الدفع وقيمة الطلب ثم احفظ لإنشاء شحنة مستقلة.';
 }
-function render(page,repeatSource=null){
+function render(page,repeatSource=null){renderPage(page,repeatSource);translatePage();}
+function renderPage(page,repeatSource=null){
   document.getElementById('page-title').textContent = titles[page];
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
   let c = document.getElementById('content');
@@ -290,10 +397,17 @@ function render(page,repeatSource=null){
     };
   }
   else if(page==='branches'){
-    c.innerHTML=`<div class="panel"><div class="panel-head"><h3>الفروع والمستودعات</h3><button class="btn primary" onclick="addBranch()">＋ إضافة فرع</button></div><div class="branch-list">${branches.map(b=>`<div class="branch"><b>${escapeItemHtml(b.name)}</b><p>${escapeItemHtml(b.city)}</p></div>`).join('')}</div></div>`;
+    const ed=editingBranchId!=null?branches.find(b=>String(b.id)===String(editingBranchId)):null;
+    c.innerHTML=`<div class="form-card" style="margin-bottom:18px"><h3>${ed?'تعديل الفرع':'إضافة فرع جديد'}</h3><form id="branchForm" class="fields"><div class="field"><label>اسم الفرع *</label><input name="name" required maxlength="200" value="${escapeItemHtml(ed?ed.name:'')}"></div><div class="field"><label>المدينة *</label><input name="city" required maxlength="100" value="${escapeItemHtml(ed?ed.city:'')}"></div><div class="span2 actions"><button class="btn primary">${ed?'حفظ التعديل':'＋ إضافة فرع'}</button>${ed?'<button type="button" class="btn secondary" onclick="cancelEditBranch()">إلغاء</button>':''}</div></form></div>
+    <div class="panel"><div class="panel-head"><h3>الفروع والمستودعات (${branches.length})</h3></div>${branches.length?`<div class="branch-list">${branches.map(b=>`<div class="branch"><b>${escapeItemHtml(b.name)}</b><p>${escapeItemHtml(b.city)}</p><button type="button" class="btn secondary" onclick="editBranch('${escapeItemHtml(b.id)}')">تعديل</button> <button type="button" class="btn secondary" style="color:#b91c1c" onclick="deleteBranch('${escapeItemHtml(b.id)}')">حذف</button></div>`).join('')}</div>`:'<div class="empty">لا توجد فروع بعد. أضف أول فرع من النموذج أعلاه.</div>'}</div>`;
+    document.getElementById('branchForm').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));editingBranchId=null;await mutate('save_branch',{id:ed?String(ed.id):'',...d},'branches');};
   }
   else if(page==='users'){
-    c.innerHTML = `<div class="panel"><div class="panel-head"><h3>المستخدمون والصلاحيات</h3><button class="btn primary" onclick="toast('إضافة المستخدمين ستفعل بعد بناء نظام الحسابات')">＋ إضافة مستخدم</button></div><div class="empty">الأدوار المقترحة: مدير عام، مدير فرع، موظف شحن، مسؤول مستودع، مندوب.</div></div>`;
+    const ed=editingUserId?users.find(u=>String(u.id)===String(editingUserId)):null;
+    const roles=[['admin','مدير عام'],['branch_manager','مدير فرع'],['shipping_staff','موظف شحن'],['warehouse','مسؤول مستودع'],['courier','مندوب']];
+    c.innerHTML=`<div class="form-card" style="margin-bottom:18px"><h3>${ed?'تعديل المستخدم':'إضافة مستخدم'}</h3><p class="muted">المستخدم ينشئ حسابه أولاً من صفحة الدخول (إنشاء حساب جديد) بنفس الإيميل، ثم تضيفه هنا لتفعيله وضبط صلاحيته.</p>${usersUnavailable?'<p class="muted">إدارة المستخدمين غير مفعّلة في قاعدة البيانات بعد؛ يلزم تنفيذ ملف SQL المرفق في Supabase.</p>':''}<form id="userForm" class="fields"><div class="field"><label>اسم المستخدم *</label><input name="name" required maxlength="200" value="${escapeItemHtml(ed?ed.name:'')}"></div><div class="field"><label>البريد الإلكتروني *</label><input name="email" type="email" required maxlength="254" dir="ltr" value="${escapeItemHtml(ed?ed.email:'')}"></div><div class="field"><label>الصلاحية</label><select name="role">${roles.map(r=>`<option value="${r[0]}" ${ed&&ed.role===r[0]?'selected':''}>${r[1]}</option>`).join('')}</select></div><div class="field"><label>الحالة</label><select name="enabled"><option value="true" ${!ed||ed.enabled?'selected':''}>مفعّل</option><option value="false" ${ed&&!ed.enabled?'selected':''}>موقوف</option></select></div><div class="span2 actions"><button class="btn primary">حفظ المستخدم</button>${ed?'<button type="button" class="btn secondary" onclick="cancelEditUser()">إلغاء</button>':''}</div></form></div>
+    <div class="panel"><div class="panel-head"><h3>المستخدمون والصلاحيات (${users.length})</h3></div>${users.length?`<div class="table-wrap"><table><thead><tr><th>الاسم</th><th>البريد الإلكتروني</th><th>الصلاحية</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${users.map(u=>`<tr><td>${escapeItemHtml(u.name||'—')}</td><td dir="ltr">${escapeItemHtml(u.email||'—')}</td><td>${escapeItemHtml(roleLabel(u.role))}</td><td>${u.enabled?'مفعّل':'موقوف'}</td><td style="white-space:nowrap"><button type="button" class="btn secondary" onclick="editUser('${escapeItemHtml(u.id)}')">تعديل</button> <button type="button" class="btn secondary" onclick="toggleUser('${escapeItemHtml(u.id)}')">${u.enabled?'إيقاف':'تفعيل'}</button> <button type="button" class="btn secondary" style="color:#b91c1c" onclick="deleteUser('${escapeItemHtml(u.id)}')">حذف</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">لا يوجد مستخدمون بعد.</div>'}</div>`;
+    document.getElementById('userForm').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));editingUserId=null;await mutate('save_user',{id:ed?String(ed.id):'',name:d.name,email:d.email,role:d.role,enabled:d.enabled==='true'},'users');};
   }
   else if(page==='reports'){
     c.innerHTML = `<div class="panel"><h3>التقارير والإحصائيات</h3><div class="empty">تقارير الطلبات والتسليم وأداء الفروع والمناديب ستظهر بعد ربط قاعدة البيانات.</div></div>`;
@@ -309,9 +423,15 @@ function render(page,repeatSource=null){
     document.getElementById('settingsForm').onsubmit=async e=>{e.preventDefault();await mutate('save_settings',Object.fromEntries(new FormData(e.target)),'settings');};
   }
 }
-async function addBranch(){
-  const name=prompt('اسم الفرع'),city=name?prompt('المدينة'):null;if(name&&city)await mutate('create_branch',{name,city},'branches');
-}
+function roleLabel(role){return {admin:'مدير عام',branch_manager:'مدير فرع',shipping_staff:'موظف شحن',warehouse:'مسؤول مستودع',courier:'مندوب'}[role]||role||'—';}
+function editBranch(id){editingBranchId=id;render('branches');}
+function cancelEditBranch(){editingBranchId=null;render('branches');}
+async function deleteBranch(id){if(!confirm(tr('حذف هذا الفرع؟')))return;editingBranchId=null;await mutate('delete_branch',{id:String(id)},'branches');}
+function editUser(id){editingUserId=id;render('users');}
+function cancelEditUser(){editingUserId=null;render('users');}
+async function toggleUser(id){const u=users.find(x=>String(x.id)===String(id));if(!u)return;await mutate('save_user',{id:String(u.id),name:u.name||u.email,email:u.email,role:u.role,enabled:!u.enabled},'users');}
+async function deleteUser(id){if(!confirm(tr('حذف هذا المستخدم؟ لن يقدر يسجل دخول بعدها.')))return;editingUserId=null;await mutate('delete_user',{id:String(id)},'users');}
+translatePage();
 function addCarrier(){editingCarrierCode='__new';render('carriers');document.getElementById('carrierForm')?.scrollIntoView({behavior:'smooth',block:'start'});}
 function openCarrier(i){editingCarrierCode=carriers[i]?.code||null;render('carriers');document.getElementById('carrierForm')?.scrollIntoView({behavior:'smooth',block:'start'});}
 function closeCarrier(){editingCarrierCode=null;render('carriers');}
