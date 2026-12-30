@@ -12,14 +12,14 @@ const titles={
   settings:"الإعدادات"
 };
 
-let orders=[], couriers=[], branches=[], carriers=[], editingCourierId=null;
+let orders=[], couriers=[], branches=[], carriers=[], settings={}, editingCourierId=null, editingCarrierCode=null;
 async function api(action,payload={}){
   const response=await fetch('/api/delivery',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({action,payload})});
   const data=await response.json();
   if(!response.ok)throw new Error(data.error||'تعذر الاتصال بالخادم');
   return data;
 }
-function applySnapshot(data){orders=data.orders||[];couriers=data.couriers||[];branches=data.branches||[];carriers=data.carriers||[];}
+function applySnapshot(data){orders=data.orders||[];couriers=data.couriers||[];branches=data.branches||[];carriers=data.carriers||[];settings=data.settings||{};}
 async function refreshData(){applySnapshot(await api('snapshot'));}
 async function mutate(action,payload,page){
   try{await api(action,payload);await refreshData();toast('تم الحفظ في قاعدة البيانات');render(page);}
@@ -174,7 +174,7 @@ function render(page,repeatSource=null){
   let c = document.getElementById('content');
 
   if(page==='dashboard'){
-    c.innerHTML = `<div class="welcome"><div><div class="gold">أهلاً بك في توصيل دخون المراد</div><h3>إدارة عملياتك اللوجستية من مكان واحد</h3><p>تابع الطلبات والفروع والمناديب وشركات الشحن.</p></div><div class="gold">لوحة المدير العام</div></div><div class="grid">${[['الطلبات الجديدة',orders.filter(x=>x.status==='جديد').length,'✚','new-orders'],['قيد التوصيل',orders.filter(x=>x.status==='قيد التوصيل').length,'⇢','in-transit'],['المناديب المسجلون',couriers.length,'✓','couriers'],['الفروع النشطة',branches.length,'⌖','branches']].map(x=>`<button type="button" class="stat" style="text-align:right;cursor:pointer;font:inherit;color:inherit" onclick="render(\'${x[3]}\')"><span class="stat-icon">${x[2]}</span><div class="label">${x[0]}</div><strong>${x[1]}</strong><small>عرض التفاصيل</small></button>`).join('')}</div><div class="panel"><div class="panel-head"><h3>آخر الطلبات</h3><button class="btn secondary" onclick="render('create')">إنشاء طلب جديد</button></div>${orders.length?ordersTable(orders):'<div class="empty">لا توجد طلبات بعد. ابدأ بإنشاء أول طلب شحن.</div>'}</div>`;
+    c.innerHTML = `<div class="welcome"><div><div class="gold">أهلاً بك في توصيل دخون المراد</div><h3>إدارة عملياتك اللوجستية من مكان واحد</h3><p>تابع الطلبات والفروع والمناديب وشركات الشحن.</p></div><button class="btn secondary" type="button" onclick="render(\'settings\')">إعدادات المدير العام</button></div><div class="grid">${[['الطلبات الجديدة',orders.filter(x=>x.status==='جديد').length,'✚','new-orders'],['قيد التوصيل',orders.filter(x=>x.status==='قيد التوصيل').length,'⇢','in-transit'],['المناديب المسجلون',couriers.length,'✓','couriers'],['الفروع النشطة',branches.length,'⌖','branches']].map(x=>`<button type="button" class="stat" style="text-align:right;cursor:pointer;font:inherit;color:inherit" onclick="render(\'${x[3]}\')"><span class="stat-icon">${x[2]}</span><div class="label">${x[0]}</div><strong>${x[1]}</strong><small>عرض التفاصيل</small></button>`).join('')}</div><div class="panel"><div class="panel-head"><h3>آخر الطلبات</h3><button class="btn secondary" onclick="render('create')">إنشاء طلب جديد</button></div>${orders.length?ordersTable(orders):'<div class="empty">لا توجد طلبات بعد. ابدأ بإنشاء أول طلب شحن.</div>'}</div>`;
   }
   else if(page==='create'){
     let courierOptions = couriers.map(cr=>`<option value="${cr.id}">${escapeItemHtml(cr.name)} (${escapeItemHtml(cr.phone)})${cr.area?' - '+escapeItemHtml(cr.area):''}</option>`).join('');
@@ -263,9 +263,31 @@ function render(page,repeatSource=null){
     };
   }
   else if(page==='carriers'){
-    c.innerHTML = `<div class="panel"><div class="panel-head"><h3>شركات الشحن والربط</h3><button class="btn primary" onclick="addCarrier()">＋ إضافة شركة</button></div>
-    ${carriers.map(cr=>`<div class="branch"><b>${escapeItemHtml(cr.name)}</b><p>${escapeItemHtml(cr.code)} — ${cr.enabled?'توصيل داخلي':'الربط الخارجي غير مفعّل'}</p></div>`).join('')}
-    <p class="muted">تُضبط مفاتيح API في متغيرات الخادم فقط. يحتاج كل مزود إلى موصل معتمد قبل إصدار البوليصة الرسمية.</p></div>`;
+    const selected=carriers.find(x=>x.code===editingCarrierCode);
+    const isNew=editingCarrierCode==='__new';
+    const state=cr=>cr.code==='local'?'توصيل داخلي':cr.enabled?'متصل':(cr.has_api_key||cr.has_api_secret||cr.has_login_password?'بيانات محفوظة — بانتظار اختبار الربط':'غير مفعّل — يحتاج بيانات الربط');
+    c.innerHTML=`<div class="panel"><div class="panel-head"><h3>شركات الشحن والربط</h3><button class="btn primary" type="button" onclick="addCarrier()">＋ إضافة شركة شحن</button></div>
+      <div class="branch-list">${carriers.map((cr,i)=>`<div class="branch"><b>${escapeItemHtml(cr.name)}</b><p>${escapeItemHtml(cr.code)} · ${state(cr)}</p>${cr.code==='local'?'<small class="muted">بوليصة بشعار دخون المراد</small>':`<button class="btn secondary" type="button" onclick="openCarrier(${i})">إعدادات الربط / تعديل</button>`}</div>`).join('')}</div>
+      ${(selected||isNew)?`<div class="form-card" style="margin-top:18px"><h3>${isNew?'إضافة شركة شحن جديدة':'إعدادات ربط '+escapeItemHtml(selected.name)}</h3><p class="muted">يمكن حفظ بيانات الشركة الآن. لا تُرسل طلبات للشركة قبل تطوير الموصل واختباره.</p>
+      <form id="carrierForm" class="fields">
+      <div class="field"><label>اسم الشركة *</label><input name="name" required maxlength="150" value="${escapeItemHtml(selected?.name||'')}"></div>
+      <div class="field"><label>رمز الشركة بالإنجليزية *</label><input name="code" required pattern="[a-z][a-z0-9_-]{1,31}" maxlength="32" value="${escapeItemHtml(selected?.code||'')}" ${selected?'readonly':''} dir="ltr" placeholder="imile"></div>
+      <div class="field span2"><label>رابط API الرسمي (Endpoint)</label><input type="url" name="endpoint" maxlength="500" value="${escapeItemHtml(selected?.endpoint||'')}" dir="ltr" placeholder="https://api.example.com"></div>
+      <div class="field span2"><label>رقم الحساب / Client ID / App ID</label><input name="client_id" maxlength="200" value="${escapeItemHtml(selected?.client_id||'')}" dir="ltr"></div>
+      <div class="field"><label>اسم مستخدم حساب شركة الشحن</label><input name="login_username" maxlength="254" autocomplete="off" value="${escapeItemHtml(selected?.login_username||'')}" dir="ltr"></div>
+      <div class="field"><label>كلمة مرور حساب شركة الشحن</label><input name="login_password" type="password" autocomplete="new-password" maxlength="4096" placeholder="${selected?.has_login_password?'محفوظة — اتركها فارغة للإبقاء عليها':'إن كانت مطلوبة للربط'}"></div>
+      <div class="field"><label>API Key</label><input name="api_key" type="password" autocomplete="new-password" maxlength="4096" placeholder="${selected?.has_api_key?'محفوظ — اتركه فارغًا للإبقاء عليه':'أدخل المفتاح'}"></div>
+      <div class="field"><label>API Secret</label><input name="api_secret" type="password" autocomplete="new-password" maxlength="4096" placeholder="${selected?.has_api_secret?'محفوظ — اتركه فارغًا للإبقاء عليه':'إن وُجد'}"></div>
+      <p class="muted span2">تُحفظ المفاتيح مشفّرة ولا تُعرض مجددًا. اترك خانات الأسرار فارغة إذا لم ترغب باستبدالها.</p>
+      <div class="span2 actions"><button class="btn primary" type="submit">حفظ بيانات الربط</button><button class="btn secondary" type="button" onclick="closeCarrier()">إلغاء</button></div>
+      </form></div>`:''}</div>`;
+    const form=document.getElementById('carrierForm');
+    if(form)form.onsubmit=async e=>{
+      e.preventDefault();const payload=Object.fromEntries(new FormData(form)),btn=form.querySelector('button[type=submit]');
+      btn.disabled=true;
+      try{await api(isNew?'create_carrier':'save_carrier',payload);form.elements.login_password.value='';form.elements.api_key.value='';form.elements.api_secret.value='';await refreshData();editingCarrierCode=payload.code;render('carriers');toast('تم حفظ بيانات الشركة — الربط الخارجي بانتظار الاختبار');}
+      catch(e){toast(e.message);}finally{btn.disabled=false;}
+    };
   }
   else if(page==='branches'){
     c.innerHTML=`<div class="panel"><div class="panel-head"><h3>الفروع والمستودعات</h3><button class="btn primary" onclick="addBranch()">＋ إضافة فرع</button></div><div class="branch-list">${branches.map(b=>`<div class="branch"><b>${escapeItemHtml(b.name)}</b><p>${escapeItemHtml(b.city)}</p></div>`).join('')}</div></div>`;
@@ -277,16 +299,22 @@ function render(page,repeatSource=null){
     c.innerHTML = `<div class="panel"><h3>التقارير والإحصائيات</h3><div class="empty">تقارير الطلبات والتسليم وأداء الفروع والمناديب ستظهر بعد ربط قاعدة البيانات.</div></div>`;
   }
   else {
-    c.innerHTML = `<div class="panel"><h3>إعدادات النظام</h3><p class="muted">تخصيص الهوية واللغة والربط.</p></div>`;
+    c.innerHTML = `<div class="form-card"><h3>إعدادات النظام</h3><form id="settingsForm" class="fields">
+      <div class="field span2"><label>اسم الشركة *</label><input name="company_name" required maxlength="150" value="${escapeItemHtml(settings.company_name||'دخون المراد')}"></div>
+      <div class="field"><label>رقم التواصل</label><input name="support_phone" maxlength="30" value="${escapeItemHtml(settings.support_phone||'')}"></div>
+      <div class="field"><label>البريد الإلكتروني</label><input name="support_email" type="email" maxlength="254" value="${escapeItemHtml(settings.support_email||'')}"></div>
+      <div class="field span2"><label>عنوان المرسل</label><textarea name="sender_address" maxlength="500">${escapeItemHtml(settings.sender_address||'')}</textarea></div>
+      <div class="span2 actions"><button type="submit" class="btn primary">حفظ الإعدادات</button><button class="btn secondary" type="button" onclick="render('carriers')">إدارة شركات الشحن</button><button class="btn secondary" type="button" onclick="render('branches')">إدارة الفروع</button></div>
+      </form></div>`;
+    document.getElementById('settingsForm').onsubmit=async e=>{e.preventDefault();await mutate('save_settings',Object.fromEntries(new FormData(e.target)),'settings');};
   }
 }
-
 async function addBranch(){
   const name=prompt('اسم الفرع'),city=name?prompt('المدينة'):null;if(name&&city)await mutate('create_branch',{name,city},'branches');
 }
-async function addCarrier(){
-  const name=prompt('اسم شركة الشحن'),code=name?prompt('رمز الشركة بالإنجليزية، مثال: carrier1'):null;if(name&&code)await mutate('create_carrier',{name,code},'carriers');
-}
+function addCarrier(){editingCarrierCode='__new';render('carriers');document.getElementById('carrierForm')?.scrollIntoView({behavior:'smooth',block:'start'});}
+function openCarrier(i){editingCarrierCode=carriers[i]?.code||null;render('carriers');document.getElementById('carrierForm')?.scrollIntoView({behavior:'smooth',block:'start'});}
+function closeCarrier(){editingCarrierCode=null;render('carriers');}
 function ordersTable(list){
   return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${escapeItemHtml(o.id)}</td><td>${escapeItemHtml(o.customer)}</td><td>${escapeItemHtml(o.phone)}</td><td>${escapeItemHtml(o.city||'—')}</td><td>${escapeItemHtml(o.district||'—')}</td><td>${escapeItemHtml(o.street||'—')}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${escapeItemHtml(o.courierName||o.carrier)}</td><td><span class="status blue">${escapeItemHtml(o.status)}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="repeatOrder(${orders.indexOf(o)})">تكرار الطلب</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${escapeItemHtml(o.id)}')">PDF 10×15</button> <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(o.id)}','a4')">PDF A4</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${escapeItemHtml(o.id)}')">واتساب</button></td></tr>`).join('')}</tbody></table></div>`;
 }
