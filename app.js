@@ -53,7 +53,7 @@ const EN={
 "التقارير والإحصائيات":"Reports & statistics","تم الحفظ في قاعدة البيانات":"Saved to database",
 "إنشاء طلب شحن جديد":"Create new shipment","حفظ الطلب":"Save order","إضافة صنف":"Add item","＋ إضافة صنف":"＋ Add item","حذف الصنف":"Remove item",
 "اسم الصنف *":"Item name *","الكمية *":"Quantity *","سعر الوحدة (ر.س) *":"Unit price (SAR) *","إجمالي الصنف (ر.س)":"Line total (SAR)",
-"ر.س":"SAR","ر.س/وحدة":"SAR/unit","رابط البوليصة":"Waybill link","إصدار بوليصة iMile":"Issue iMile waybill","بوليصة iMile PDF":"iMile waybill PDF","تتبع iMile":"Track iMile","إصدار بوليصة OTO":"Issue OTO waybill","بوليصة OTO PDF":"OTO waybill PDF","تتبع OTO":"Track OTO","رقم التتبع":"Tracking number","تم استلامه":"Received","تم تسليمه":"Delivered","تم رفضه":"Rejected","بوليصة توصيل":"Delivery waybill"
+"ر.س":"SAR","ر.س/وحدة":"SAR/unit","رابط البوليصة":"Waybill link","إصدار بوليصة iMile":"Issue iMile waybill","بوليصة iMile PDF":"iMile waybill PDF","تتبع iMile":"Track iMile","إصدار بوليصة OTO":"Issue OTO waybill","بوليصة OTO PDF":"OTO waybill PDF","تتبع OTO":"Track OTO","رقم التتبع":"Tracking number","تم استلامه":"Received","تم تسليمه":"Delivered","تم رفضه":"Rejected","بوليصة توصيل":"Delivery waybill","إرسال رسالة واتساب للعميل":"Send WhatsApp message to customer"
 };
 function tr(text){
   if(lang!=='en'||typeof text!=='string')return text;
@@ -144,12 +144,13 @@ function orderItemsHtml(o,showPrice=true){
 }
 
 function normalizePhone(p){
-  let d = String(p||'').replace(/\D/g,'');
-  if(d.startsWith('05')) return '966'+d.slice(1);
-  if(d.startsWith('5') && d.length===9) return '966'+d;
-  if(d.startsWith('00')) return d.slice(2);
-  return d;
+  let d = String(p||'').replace(/[٠-٩]/g,c=>'٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/\D/g,'');
+  if(d.startsWith('00966')) d=d.slice(5);
+  else if(d.startsWith('966')) d=d.slice(3);
+  else if(d.startsWith('05')) d=d.slice(1);
+  return /^5\d{8}$/.test(d)?'966'+d:'';
 }
+function localPhone(p){const n=normalizePhone(p);return n?'0'+n.slice(3):'';}
 
 let recoveryToken='';
 function showAuth(view){
@@ -261,6 +262,13 @@ async function sendWhatsApp(id){
 // ===== صفحة بوليصة المندوب (رابط خاص دون تسجيل دخول) =====
 let courierToken='';
 function wbRow(label,value){return `<div class="wb-row"><b>${label}</b><span>${escapeItemHtml(value||'—')}</span></div>`;}
+function courierCustomerWhatsAppUrl(order){
+  const customerPhone=normalizePhone(order.phone);
+  if(!customerPhone)return '';
+  const courierPhone=localPhone(order.courierPhone)||order.courierPhone||'—';
+  const txt=`السلام عليكم${order.customer?' '+order.customer:''}، معكم مندوب توصيل دخون المراد.\nطلبكم رقم ${order.id} صار لدى المندوب ${order.courierName||'—'}، ورقم جواله: ${courierPhone}.\nسوف يتم إيصال طلبكم خلال ساعتين إلى ثلاث ساعات بإذن الله.`;
+  return `https://wa.me/${customerPhone}?text=${encodeURIComponent(txt)}`;
+}
 function renderCourierWaybill(order){
   orders=[order];
   const status=order.status||'جديد';
@@ -289,7 +297,8 @@ function renderCourierWaybill(order){
       <button type="button" class="btn wb-delivered" ${received?'':'disabled'} onclick="courierSetStatus('تم تسليمه')">تم تسليمه</button>
       <button type="button" class="btn wb-rejected" ${received?'':'disabled'} onclick="courierSetStatus('تم رفضه')">تم رفضه</button>
     </div>
-    <p class="muted" style="text-align:center">${closed?'أُغلق هذا الطلب، شكراً لك.':received?'بعد التسليم أو الرفض أشّر الحالة هنا وستظهر عند المدير.':'عند استلام الطلب من الفرع اضغط «تم استلامه».'}</p>
+    ${received&&courierCustomerWhatsAppUrl(order)?`<div class="wb-links" style="grid-template-columns:1fr"><a class="btn primary" target="_blank" rel="noopener" style="background:#25D366;border-color:#25D366;color:#fff;text-align:center;text-decoration:none" href="${escapeItemHtml(courierCustomerWhatsAppUrl(order))}">إرسال رسالة واتساب للعميل</a></div>`:''}
+    <p class="muted" style="text-align:center">${closed?'أُغلق هذا الطلب، شكراً لك.':received?'أرسل رسالة واتساب للعميل، وبعد التسليم أو الرفض أشّر الحالة هنا وستظهر عند المدير.':'عند استلام الطلب من الفرع اضغط «تم استلامه».'}</p>
   </div>`;
   translatePage();
 }
@@ -332,10 +341,11 @@ function customerHistory(){
   return Array.from(customers.values());
 }
 function newOrderNumber(){
-  let id;
-  do{id='DM-'+Date.now().toString(36).toUpperCase()+'-'+Math.random().toString(36).slice(2,6).toUpperCase();}
-  while(orders.some(o=>o.id===id));
-  return id;
+  let max=0;
+  for(const o of orders){const n=/^\d+$/.test(String(o.id))?Number(o.id):0;if(Number.isSafeInteger(n)&&n>max)max=n;}
+  let next=max+1;
+  while(orders.some(o=>String(o.id)===String(next)))next++;
+  return String(next);
 }
 function fillOrderFields(form,order,fields){
   for(const name of fields){
@@ -390,7 +400,7 @@ function renderPage(page,repeatSource=null){currentPage=page;
       <div class="fields">
         <div class="field span2"><label>اختيار عميل سابق (اختياري)</label><select onchange="selectPreviousCustomer(this.value)"><option value="">عميل جديد / إدخال يدوي</option>${customerHistory().map((o,i)=>`<option value="${i}">${escapeItemHtml(o.customer||"عميل")} — ${escapeItemHtml(o.phone)}</option>`).join("")}</select><small class="muted">يتم حفظ بيانات العملاء تلقائياً من الطلبات السابقة.</small></div>
         <div class="field"><label>اسم العميل *</label><input name="customer" required></div>
-        <div class="field"><label>رقم الجوال *</label><input name="phone" required placeholder="05xxxxxxxx"></div>
+        <div class="field"><label>رقم الجوال *</label><input name="phone" required inputmode="tel" dir="ltr" placeholder="05xxxxxxxx أو 9665xxxxxxxx"></div>
         <div class="field span2"><label>العنوان التفصيلي</label><input name="street" placeholder="اسم الشارع أو رقم المبنى"></div>
         <div class="field"><label>رمز العنوان المختصر</label><input name="address" placeholder="مثال: RRRD2929"></div>
         <div class="field"><label>رابط الموقع (خرائط Google)</label><input name="mapLink" placeholder="https://maps.google.com/..."></div>
@@ -435,12 +445,15 @@ function renderPage(page,repeatSource=null){currentPage=page;
       e.preventDefault();
       let d = Object.fromEntries(new FormData(e.target));
       const items=readItemRows();
+      const phone=localPhone(d.phone);
+      if(!phone){toast('رقم الجوال غير صالح: أدخله بصيغة 05xxxxxxxx أو 9665xxxxxxxx');orderForm.elements.phone.focus();return;}
+      d.phone=phone;
       if(!validItems(items)){toast('راجع أسماء الأصناف والكميات والأسعار');return;}
       const totals=summarizeItems(items);
       let selected = couriers.find(cr=>cr.id===d.courierId);
       const order={
         ...d,
-        id: orders.some(o=>o.id===d.orderNum)?newOrderNumber():d.orderNum,
+        id: newOrderNumber(),
         items,
         itemsSubtotal: totals.subtotal,
         pieces: totals.pieces,
