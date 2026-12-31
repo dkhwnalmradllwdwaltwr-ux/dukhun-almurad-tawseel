@@ -329,7 +329,7 @@ function courierCustomerWhatsAppUrl(order){
   if(!customerPhone||!courierName||!courierPhone)return '';
   const items=orderItems(order).map(i=>`- ${i.name} × ${i.quantity}`).join('\n')||'—';
   const value=order.value!=null&&order.value!==''?money(order.value)+' ر.س':'—';
-  const txt=`السلام عليكم${order.customer?' '+order.customer:''}، معكم مندوب توصيل دخون المراد.\nطلبكم من دخون المراد صار لدى المندوب، وهذه بياناته:\nرقم الطلب: ${order.id}\nالأصناف:\n${items}\nقيمة الطلب: ${value}\nطريقة الدفع: ${order.payMethod||'—'}\nالمندوب: ${courierName}\nرقم جوال المندوب: ${courierPhone}\nسوف يصل الطلب خلال نص ساعة إلى 3 ساعات من الآن بإذن الله.`;
+  const txt=`السلام عليكم${order.customer?' '+order.customer:''}\nطلبكم من دخون المراد صار لدى المندوب، وهذه بياناته:\nرقم الطلب: ${order.id}\nالأصناف:\n${items}\nقيمة الطلب: ${value}\nطريقة الدفع: ${order.payMethod||'—'}\nالمندوب: ${courierName}\nرقم جوال المندوب: ${courierPhone}\nسوف يصل الطلب خلال نص ساعة إلى 3 ساعات من الآن بإذن الله.`;
   return `https://wa.me/${customerPhone}?text=${encodeURIComponent(txt)}`;
 }
 function renderCourierWaybill(order){
@@ -361,16 +361,33 @@ function renderCourierWaybill(order){
       <button type="button" class="btn wb-rejected" ${received?'':'disabled'} onclick="courierSetStatus('تم رفضه')">تم رفضه</button>
     </div>
     ${received?(courierCustomerWhatsAppUrl(order)?`<div class="wb-links" style="grid-template-columns:1fr"><a class="btn primary" target="_blank" rel="noopener" style="background:#25D366;border-color:#25D366;color:#fff;text-align:center;text-decoration:none" href="${escapeItemHtml(courierCustomerWhatsAppUrl(order))}">إرسال رسالة واتساب للعميل</a></div>`:`<p class="wb-status" style="background:#fdecec;color:#b91c1c">لا يمكن إرسال رسالة العميل: اسم المندوب أو رقم جواله غير مسجل في هذا الطلب. تواصل مع الفرع لإكمال بيانات المندوب ثم أعد فتح الرابط.</p>`):''}
-    <p class="muted" style="text-align:center">${closed?'أُغلق هذا الطلب، شكراً لك.':received?'أرسل رسالة واتساب للعميل، وبعد التسليم أو الرفض أشّر الحالة هنا وستظهر عند المدير.':'عند استلام الطلب من الفرع اضغط «تم استلامه».'}</p>
+    <p class="muted" style="text-align:center">${closed?'أُغلق هذا الطلب، شكراً لك.':received?'إذا لم يفتح واتساب تلقائياً اضغط زر إرسال رسالة واتساب للعميل، ثم اضغط إرسال داخل واتساب. وبعد التسليم أو الرفض أشّر الحالة هنا وستظهر عند المدير.':'عند استلام الطلب من الفرع اضغط «تم استلامه».'}</p>
   </div>`;
   translatePage();
 }
+let courierStatusBusy=false;
 async function courierSetStatus(status){
+  if(courierStatusBusy)return;
+  courierStatusBusy=true;
   try{
     const data=await api('courier_status',{token:courierToken,status});
     const order=orders[0];order.status=data.status;
-    renderCourierWaybill(order);toast('تم تأشير: '+status);
+    /* يظهر زر إرسال رسالة العميل فوراً بعد الاستلام، ونحاول فتح واتساب
+       العميل بالرسالة الجاهزة مباشرة. دون ربط واتساب رسمي لا يمكن إرسالها
+       فعلياً من الخادم؛ يبقى على المندوب ضغط زر الإرسال داخل واتساب،
+       وإن حجب المتصفح الفتح التلقائي يبقى الزر ظاهراً في الصفحة. */
+    renderCourierWaybill(order);
+    if(status==='تم استلامه'){
+      const url=courierCustomerWhatsAppUrl(order);
+      if(url){
+        const opened=window.open(url,'_blank');
+        toast(opened?'تم تأشير الاستلام وفتح واتساب العميل بالرسالة الجاهزة':'تم تأشير الاستلام، اضغط زر إرسال رسالة واتساب للعميل');
+        return;
+      }
+    }
+    toast('تم تأشير: '+status);
   }catch(e){toast(e.message);}
+  finally{courierStatusBusy=false;}
 }
 (async function initCourierWaybill(){
   const token=new URLSearchParams(location.search).get('waybill');
