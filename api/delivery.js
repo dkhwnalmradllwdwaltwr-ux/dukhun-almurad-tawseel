@@ -11,6 +11,13 @@ function clean(value,max=200,required=false){
   return value.trim();
 }
 function secret(value){if(value==null)return '';if(typeof value!=='string'||value.length>4096)fail(400,'راجع طول بيانات الربط السرية');return value;}
+function normalizeSaudiPhone(p){
+  let d=String(p||'').replace(/[٠-٩]/g,c=>'٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/\D/g,'');
+  if(d.startsWith('00966'))d=d.slice(5);
+  else if(d.startsWith('966'))d=d.slice(3);
+  else if(d.startsWith('05'))d=d.slice(1);
+  return /^5\d{8}$/.test(d)?'0'+d:'';
+}
 function validate(op,p){
   if(!p||typeof p!=='object'||Array.isArray(p))fail(400,'بيانات غير صالحة');
   if(op==='snapshot')return {};
@@ -19,7 +26,9 @@ function validate(op,p){
     for(const k of ['id','customer','phone','street','address','mapLink','city','district','branch','carrier','courierId','courierName','courierPhone','notes','payMethod','length','width','height','weight']){
       out[k]=clean(p[k],k==='notes'||k==='mapLink'?1000:200,['id','customer','phone','branch','carrier','payMethod'].includes(k));
     }
-    if(!/^DM-[A-Z0-9-]{1,60}$/.test(out.id)||!/^[+0-9 ()-]{7,24}$/.test(out.phone))fail(400,'رقم الطلب أو الجوال غير صالح');
+    if(!/^\d{1,18}$/.test(out.id))fail(400,'رقم الطلب يجب أن يكون رقماً تسلسلياً');
+    out.phone=normalizeSaudiPhone(out.phone);
+    if(!out.phone)fail(400,'رقم الجوال غير صالح: أدخله بصيغة 05xxxxxxxx أو 9665xxxxxxxx');
     if(!['دفع إلكتروني','الدفع عند الاستلام'].includes(out.payMethod))fail(400,'طريقة الدفع غير صالحة');
     const amount=Number(p.value), parcels=Number(p.parcels||1), weight=Number(out.weight);
     if(!Number.isFinite(amount)||amount<0||amount>9999999999||!Number.isInteger(parcels)||parcels<1||parcels>100||!Number.isFinite(weight)||weight<=0||weight>1000)fail(400,'راجع القيمة والطرود والوزن');
@@ -30,7 +39,10 @@ function validate(op,p){
   }
   if(op==='save_courier'||op==='disable_courier'){
     const id=clean(p.id,80,true);if(!/^CR-[A-Z0-9-]+$/i.test(id))fail(400,'رقم المندوب غير صالح');
-    return op==='disable_courier'?{id}:{id,name:clean(p.name,200,true),phone:clean(p.phone,24,true),area:clean(p.area,200)};
+    if(op==='disable_courier')return {id};
+    const phone=normalizeSaudiPhone(clean(p.phone,24,true));
+    if(!phone)fail(400,'رقم جوال المندوب غير صالح: أدخله بصيغة 05xxxxxxxx أو 9665xxxxxxxx');
+    return {id,name:clean(p.name,200,true),phone,area:clean(p.area,200)};
   }
   if(op==='create_branch'||op==='save_branch')return {id:clean(p.id,80),name:clean(p.name,200,true),city:clean(p.city,100,true)};
   if(op==='delete_branch')return {id:clean(p.id,80,true)};
