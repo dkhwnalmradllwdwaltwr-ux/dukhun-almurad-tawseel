@@ -266,7 +266,9 @@ function courierCustomerWhatsAppUrl(order){
   const customerPhone=normalizePhone(order.phone);
   if(!customerPhone)return '';
   const courierPhone=localPhone(order.courierPhone)||order.courierPhone||'—';
-  const txt=`السلام عليكم${order.customer?' '+order.customer:''}، معكم مندوب توصيل دخون المراد.\nطلبكم رقم ${order.id} صار لدى المندوب ${order.courierName||'—'}، ورقم جواله: ${courierPhone}.\nسوف يتم إيصال طلبكم خلال ساعتين إلى ثلاث ساعات بإذن الله.`;
+  const items=orderItems(order).map(i=>`- ${i.name} × ${i.quantity}`).join('\n')||'—';
+  const value=order.value!=null&&order.value!==''?money(order.value)+' ر.س':'—';
+  const txt=`السلام عليكم${order.customer?' '+order.customer:''}، معكم مندوب توصيل دخون المراد.\nطلبكم من دخون المراد صار لدى المندوب، وهذه بياناته:\nرقم الطلب: ${order.id}\nالأصناف:\n${items}\nقيمة الطلب: ${value}\nطريقة الدفع: ${order.payMethod||'—'}\nالمندوب: ${order.courierName||'—'}\nرقم جوال المندوب: ${courierPhone}\nسوف يصل الطلب خلال ساعة إلى 3 ساعات بإذن الله.`;
   return `https://wa.me/${customerPhone}?text=${encodeURIComponent(txt)}`;
 }
 function renderCourierWaybill(order){
