@@ -268,7 +268,7 @@ function courierCustomerWhatsAppUrl(order){
   const courierPhone=localPhone(order.courierPhone)||order.courierPhone||'—';
   const items=orderItems(order).map(i=>`- ${i.name} × ${i.quantity}`).join('\n')||'—';
   const value=order.value!=null&&order.value!==''?money(order.value)+' ر.س':'—';
-  const txt=`السلام عليكم${order.customer?' '+order.customer:''}، معكم مندوب توصيل دخون المراد.\nطلبكم من دخون المراد صار لدى المندوب، وهذه بياناته:\nرقم الطلب: ${order.id}\nالأصناف:\n${items}\nقيمة الطلب: ${value}\nطريقة الدفع: ${order.payMethod||'—'}\nالمندوب: ${order.courierName||'—'}\nرقم جوال المندوب: ${courierPhone}\nسوف يصل الطلب خلال ساعة، وبحد أقصى ثلاث ساعات من الآن بإذن الله.`;
+  const txt=`السلام عليكم${order.customer?' '+order.customer:''}، معكم مندوب توصيل دخون المراد.\nطلبكم من دخون المراد صار لدى المندوب، وهذه بياناته:\nرقم الطلب: ${order.id}\nالأصناف:\n${items}\nقيمة الطلب: ${value}\nطريقة الدفع: ${order.payMethod||'—'}\nالمندوب: ${order.courierName||'—'}\nرقم جوال المندوب: ${courierPhone}\nسوف يصل الطلب خلال نص ساعة إلى 3 ساعات من الآن بإذن الله.`;
   return `https://wa.me/${customerPhone}?text=${encodeURIComponent(txt)}`;
 }
 function renderCourierWaybill(order){
