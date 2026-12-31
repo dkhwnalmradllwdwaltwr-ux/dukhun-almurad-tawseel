@@ -53,7 +53,7 @@ const EN={
 "التقارير والإحصائيات":"Reports & statistics","تم الحفظ في قاعدة البيانات":"Saved to database",
 "إنشاء طلب شحن جديد":"Create new shipment","حفظ الطلب":"Save order","إضافة صنف":"Add item","＋ إضافة صنف":"＋ Add item","حذف الصنف":"Remove item",
 "اسم الصنف *":"Item name *","الكمية *":"Quantity *","سعر الوحدة (ر.س) *":"Unit price (SAR) *","إجمالي الصنف (ر.س)":"Line total (SAR)",
-"ر.س":"SAR","ر.س/وحدة":"SAR/unit","رابط البوليصة":"Waybill link","إصدار بوليصة iMile":"Issue iMile waybill","بوليصة iMile PDF":"iMile waybill PDF","تتبع iMile":"Track iMile","إصدار بوليصة OTO":"Issue OTO waybill","بوليصة OTO PDF":"OTO waybill PDF","تتبع OTO":"Track OTO","رقم التتبع":"Tracking number","تم استلامه":"Received","تم تسليمه":"Delivered","تم رفضه":"Rejected","بوليصة توصيل":"Delivery waybill","إرسال رسالة واتساب للعميل":"Send WhatsApp message to customer"
+"ر.س":"SAR","ر.س/وحدة":"SAR/unit","رابط البوليصة":"Waybill link","إصدار بوليصة iMile":"Issue iMile waybill","بوليصة iMile PDF":"iMile waybill PDF","تتبع iMile":"Track iMile","إصدار بوليصة OTO":"Issue OTO waybill","بوليصة OTO PDF":"OTO waybill PDF","تتبع OTO":"Track OTO","رقم التتبع":"Tracking number","تم استلامه":"Received","تم تسليمه":"Delivered","تم رفضه":"Rejected","بوليصة توصيل":"Delivery waybill","إرسال رسالة واتساب للعميل":"Send WhatsApp message to customer","جوال المندوب":"Courier mobile","لا يمكن إرسال رسالة العميل: اسم المندوب أو رقم جواله غير مسجل في هذا الطلب. تواصل مع الفرع لإكمال بيانات المندوب ثم أعد فتح الرابط.":"Cannot send the customer message: the courier name or mobile is not recorded on this order. Contact the branch to complete the courier details, then reopen the link.","رقم جوال المندوب غير مسجل في هذا الطلب. أكمل بيانات المندوب أولاً.":"The courier mobile is not recorded on this order. Complete the courier details first."
 };
 function tr(text){
   if(lang!=='en'||typeof text!=='string')return text;
@@ -234,8 +234,17 @@ function toast(msg){
   setTimeout(()=>t.style.display='none',2600);
 }
 
+function orderWithCourier(o){
+  const order={...o};
+  const c=order.courierId?couriers.find(x=>x.id===order.courierId):null;
+  if(c){
+    if(!String(order.courierName||'').trim())order.courierName=c.name||'';
+    if(!normalizePhone(order.courierPhone))order.courierPhone=c.phone||'';
+  }
+  return order;
+}
 async function courierWaybillUrl(o){
-  const data=await api('courier_link',{order:o});
+  const data=await api('courier_link',{order:orderWithCourier(o)});
   return data.url;
 }
 async function copyWaybillLink(id){
@@ -251,11 +260,12 @@ async function sendWhatsApp(id){
     let c = couriers.find(x=>x.id===o.courierId);
     if(c) phone = normalizePhone(c.phone);
   }
+  if(!phone){toast('رقم جوال المندوب غير مسجل في هذا الطلب. أكمل بيانات المندوب أولاً.');return;}
   let link='';
   try{link=await courierWaybillUrl(o);}
   catch(e){toast(e.message);return;}
   let txt = `*طلب توصيل جديد - دخون المراد*\nرقم الطلب: ${o.id}\nالعميل: ${o.customer}\nالجوال: ${o.phone}\nالمدينة: ${o.city||'—'}\nالحي: ${o.district||'—'}\nالشارع: ${o.street||'—'}\nالعنوان المختصر: ${o.address||'—'}\nرابط الموقع: ${o.mapLink||'—'}\nالفرع: ${o.branch}\nعدد الطرود: ${o.parcels||1}\nعدد القطع: ${o.pieces}\nالأصناف: ${orderItems(o).map(i=>i.name+' × '+i.quantity).join('، ')||'—'}\nقيمة الطلب: ${o.value??'—'} ر.س\nطريقة الدفع: ${o.payMethod||'—'}\nملاحظات: ${o.notes||'لا توجد'}\n\n*رابط البوليصة كاملة (افتحه وأشّر الاستلام ثم التسليم أو الرفض):*\n${link}`;
-  let url = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(txt)}` : `https://wa.me/?text=${encodeURIComponent(txt)}`;
+  let url = `https://wa.me/${phone}?text=${encodeURIComponent(txt)}`;
   window.open(url,'_blank');
 }
 
@@ -264,11 +274,13 @@ let courierToken='';
 function wbRow(label,value){return `<div class="wb-row"><b>${label}</b><span>${escapeItemHtml(value||'—')}</span></div>`;}
 function courierCustomerWhatsAppUrl(order){
   const customerPhone=normalizePhone(order.phone);
-  if(!customerPhone)return '';
-  const courierPhone=localPhone(order.courierPhone)||order.courierPhone||'—';
+  const courierName=String(order.courierName||'').trim();
+  const courierPhone=localPhone(order.courierPhone);
+  /* لا تُرسل رسالة العميل ناقصة: اسم المندوب ورقم جواله شرط، وتُرسل من جوال المندوب نفسه. */
+  if(!customerPhone||!courierName||!courierPhone)return '';
   const items=orderItems(order).map(i=>`- ${i.name} × ${i.quantity}`).join('\n')||'—';
   const value=order.value!=null&&order.value!==''?money(order.value)+' ر.س':'—';
-  const txt=`السلام عليكم${order.customer?' '+order.customer:''}، معكم مندوب توصيل دخون المراد.\nطلبكم من دخون المراد صار لدى المندوب، وهذه بياناته:\nرقم الطلب: ${order.id}\nالأصناف:\n${items}\nقيمة الطلب: ${value}\nطريقة الدفع: ${order.payMethod||'—'}\nالمندوب: ${order.courierName||'—'}\nرقم جوال المندوب: ${courierPhone}\nسوف يصل الطلب خلال نص ساعة إلى 3 ساعات من الآن بإذن الله.`;
+  const txt=`السلام عليكم${order.customer?' '+order.customer:''}، معكم مندوب توصيل دخون المراد.\nطلبكم من دخون المراد صار لدى المندوب، وهذه بياناته:\nرقم الطلب: ${order.id}\nالأصناف:\n${items}\nقيمة الطلب: ${value}\nطريقة الدفع: ${order.payMethod||'—'}\nالمندوب: ${courierName}\nرقم جوال المندوب: ${courierPhone}\nسوف يصل الطلب خلال نص ساعة إلى 3 ساعات من الآن بإذن الله.`;
   return `https://wa.me/${customerPhone}?text=${encodeURIComponent(txt)}`;
 }
 function renderCourierWaybill(order){
@@ -283,7 +295,7 @@ function renderCourierWaybill(order){
     <div class="wb-rows">
       ${wbRow('رقم الطلب',order.id)}${wbRow('العميل',order.customer)}${wbRow('جوال العميل',order.phone)}
       ${wbRow('المدينة',order.city)}${wbRow('الحي',order.district)}${wbRow('الشارع / العنوان التفصيلي',order.street)}
-      ${wbRow('رمز العنوان المختصر',order.address)}${wbRow('الفرع',order.branch)}${wbRow('المندوب',order.courierName)}
+      ${wbRow('رمز العنوان المختصر',order.address)}${wbRow('الفرع',order.branch)}${wbRow('المندوب',order.courierName)}${wbRow('جوال المندوب',localPhone(order.courierPhone)||order.courierPhone)}
       ${wbRow('عدد الطرود',String(order.parcels||1))}${wbRow('عدد القطع',String(order.pieces??'—'))}
       ${wbRow('الأصناف',orderItems(order).map(i=>i.name+' × '+i.quantity).join('، '))}
       ${wbRow('قيمة الطلب',(order.value??'—')+' ر.س')}${wbRow('طريقة الدفع',order.payMethod)}${wbRow('ملاحظات',order.notes||'لا توجد')}
@@ -299,7 +311,7 @@ function renderCourierWaybill(order){
       <button type="button" class="btn wb-delivered" ${received?'':'disabled'} onclick="courierSetStatus('تم تسليمه')">تم تسليمه</button>
       <button type="button" class="btn wb-rejected" ${received?'':'disabled'} onclick="courierSetStatus('تم رفضه')">تم رفضه</button>
     </div>
-    ${received&&courierCustomerWhatsAppUrl(order)?`<div class="wb-links" style="grid-template-columns:1fr"><a class="btn primary" target="_blank" rel="noopener" style="background:#25D366;border-color:#25D366;color:#fff;text-align:center;text-decoration:none" href="${escapeItemHtml(courierCustomerWhatsAppUrl(order))}">إرسال رسالة واتساب للعميل</a></div>`:''}
+    ${received?(courierCustomerWhatsAppUrl(order)?`<div class="wb-links" style="grid-template-columns:1fr"><a class="btn primary" target="_blank" rel="noopener" style="background:#25D366;border-color:#25D366;color:#fff;text-align:center;text-decoration:none" href="${escapeItemHtml(courierCustomerWhatsAppUrl(order))}">إرسال رسالة واتساب للعميل</a></div>`:`<p class="wb-status" style="background:#fdecec;color:#b91c1c">لا يمكن إرسال رسالة العميل: اسم المندوب أو رقم جواله غير مسجل في هذا الطلب. تواصل مع الفرع لإكمال بيانات المندوب ثم أعد فتح الرابط.</p>`):''}
     <p class="muted" style="text-align:center">${closed?'أُغلق هذا الطلب، شكراً لك.':received?'أرسل رسالة واتساب للعميل، وبعد التسليم أو الرفض أشّر الحالة هنا وستظهر عند المدير.':'عند استلام الطلب من الفرع اضغط «تم استلامه».'}</p>
   </div>`;
   translatePage();
