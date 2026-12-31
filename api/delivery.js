@@ -1,6 +1,6 @@
 'use strict';
 // Vercel serverless API. Database access follows the signed-in manager's JWT and RLS.
-const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings','courier_link','assign_order_courier','issue_imile','imile_label','save_imile_config','test_imile','issue_oto','oto_label','save_oto_config','test_oto']);
+const actions = new Set(['snapshot','create_order','update_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings','courier_link','assign_order_courier','issue_imile','imile_label','save_imile_config','test_imile','issue_oto','oto_label','save_oto_config','test_oto']);
 const adminActions = new Set(['save_branch','delete_branch','save_user','delete_user','save_imile_config','test_imile','save_oto_config','test_oto']);
 const {createShipment:createImileShipment,testConnection:testImileConnection}=require('./_imile.js');
 const {createShipment:createOtoShipment,testConnection:testOtoConnection}=require('./_oto.js');
@@ -21,7 +21,7 @@ function normalizeSaudiPhone(p){
 function validate(op,p){
   if(!p||typeof p!=='object'||Array.isArray(p))fail(400,'بيانات غير صالحة');
   if(op==='snapshot')return {};
-  if(op==='create_order'){
+  if(op==='create_order'||op==='update_order'){
     const out={};
     for(const k of ['id','customer','phone','street','address','mapLink','city','district','branch','carrier','courierId','courierName','courierPhone','notes','payMethod','length','width','height','weight']){
       out[k]=clean(p[k],k==='notes'||k==='mapLink'?1000:200,['id','customer','phone','branch','carrier','payMethod'].includes(k));
@@ -34,7 +34,7 @@ function validate(op,p){
     if(!Number.isFinite(amount)||amount<0||amount>9999999999||!Number.isInteger(parcels)||parcels<1||parcels>100||!Number.isFinite(weight)||weight<=0||weight>1000)fail(400,'راجع القيمة والطرود والوزن');
     if(!Array.isArray(p.items)||!p.items.length||p.items.length>100)fail(400,'أضف الأصناف');
     out.items=p.items.map(i=>{const name=clean(i.name,200,true),quantity=Number(i.quantity),unitPrice=Number(i.unitPrice);if(!Number.isSafeInteger(quantity)||quantity<1||quantity>10000||!Number.isFinite(unitPrice)||unitPrice<0||unitPrice>10000000)fail(400,'راجع الأصناف');return {name,quantity,unitPrice};});
-    out.value=amount;out.parcels=parcels;out.pieces=out.items.reduce((n,i)=>n+i.quantity,0);out.itemsSubtotal=out.items.reduce((n,i)=>n+Math.round(i.unitPrice*100)*i.quantity,0)/100;out.status='جديد';
+    out.value=amount;out.parcels=parcels;out.pieces=out.items.reduce((n,i)=>n+i.quantity,0);out.itemsSubtotal=out.items.reduce((n,i)=>n+Math.round(i.unitPrice*100)*i.quantity,0)/100;if(op==='create_order')out.status='جديد';
     return out;
   }
   if(op==='assign_order_courier'){
@@ -72,7 +72,7 @@ async function request(cfg,path,key,token,body,method){
     if(path.startsWith('/auth/v1/recover'))fail(502,'تعذر إرسال رابط الاسترجاع حالياً، حاول لاحقاً');
     if(path==='/auth/v1/user'&&method==='PUT')fail(401,'رابط الاسترجاع غير صالح أو منتهٍ، اطلب رابطاً جديداً');
     if(path.startsWith('/auth/'))fail(401,'بيانات الدخول غير صحيحة أو انتهت الجلسة');
-    if(path.includes('delivery_oto'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط OTO في Supabase أولاً');if(path.includes('delivery_imile')||path.includes('delivery_carrier_shipments'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط iMile في Supabase أولاً');if(path.includes('delivery_order_courier'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص باختيار مندوب الطلب في Supabase أولاً');if(path.includes('delivery_courier'))fail(r.status===404?502:400,'رابط البوليصة غير صالح أو منتهٍ، أو يلزم تنفيذ ملف SQL الخاص ببوليصة المندوب');if(r.status===401||r.status===403)fail(403,'غير مصرح');if(r.status===409)fail(409,'البيانات موجودة مسبقاً');fail(502,'تعذر تنفيذ العملية في قاعدة البيانات');
+    if(path.includes('delivery_oto'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط OTO في Supabase أولاً');if(path.includes('delivery_imile')||path.includes('delivery_carrier_shipments'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط iMile في Supabase أولاً');if(path.includes('delivery_order_update')||path.includes('delivery_order_edits'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بتعديل الطلب في Supabase أولاً');if(path.includes('delivery_order_courier'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص باختيار مندوب الطلب في Supabase أولاً');if(path.includes('delivery_courier'))fail(r.status===404?502:400,'رابط البوليصة غير صالح أو منتهٍ، أو يلزم تنفيذ ملف SQL الخاص ببوليصة المندوب');if(r.status===401||r.status===403)fail(403,'غير مصرح');if(r.status===409)fail(409,'البيانات موجودة مسبقاً');fail(502,'تعذر تنفيذ العملية في قاعدة البيانات');
   }
   const text=await r.text();return text?JSON.parse(text):{};
 }
@@ -114,14 +114,24 @@ async function getAccess(cfg, token, userId){
 }
 const roleActions={
   admin:null,
-  branch_manager:new Set(['snapshot','create_order','save_courier','disable_courier','courier_link','assign_order_courier','issue_imile','imile_label','issue_oto','oto_label']),
-  shipping_staff:new Set(['snapshot','create_order','courier_link','assign_order_courier','issue_imile','imile_label','issue_oto','oto_label']),
+  branch_manager:new Set(['snapshot','create_order','update_order','save_courier','disable_courier','courier_link','assign_order_courier','issue_imile','imile_label','issue_oto','oto_label']),
+  shipping_staff:new Set(['snapshot','create_order','update_order','courier_link','assign_order_courier','issue_imile','imile_label','issue_oto','oto_label']),
   warehouse:new Set(['snapshot']),
   courier:new Set(['snapshot'])
 };
 async function snapshotWithUsers(cfg, token, userId){
   const access=await getAccess(cfg,token,userId);
   const snapshot=await rpc(cfg,token,userId,'snapshot',{});
+  try{
+    /* تعديلات الطلب تُدمج على نفس الرقم، مع حفظ الحالة الأصلية؛
+       حالة المندوب واختياره يُطبقان بعدها فيغطيان عليها. */
+    const ed=await request(cfg,'/rest/v1/rpc/delivery_order_edits',cfg.publishable,token,{actor:userId});
+    const byOrder=new Map((ed.edits||[]).map(x=>[String(x.order_id),x.order_data||{}]));
+    snapshot.orders=(snapshot.orders||[]).map(order=>{
+      const data=byOrder.get(String(order.id));
+      return data?{...order,...data,id:order.id,status:order.status}:order;
+    });
+  }catch(e){/* تعديل الطلب غير مفعّل في قاعدة البيانات بعد */}
   try{
     const latest=await request(cfg,'/rest/v1/rpc/delivery_courier_statuses',cfg.publishable,token,{actor:userId});
     const byId=new Map((latest.statuses||[]).map(x=>[x.id,x]));
@@ -405,6 +415,17 @@ module.exports=async function handler(req,res){
     const allowed=roleActions[access.role];
     if(allowed&&!allowed.has(action))fail(403,'صلاحيتك لا تسمح بهذه العملية');
     if(action==='snapshot')return res.status(200).json(await snapshotWithUsers(cfg,token,user.id));
+    if(action==='update_order'){
+      const order=validate(action,payload);
+      /* لا تعديل بعد إصدار بوليصة شركة شحن (iMile أو غيرها)؛
+         بوليصتنا المحلية لا تُسجل هنا فلا تمنع التعديل. */
+      try{
+        const sh=await request(cfg,'/rest/v1/rpc/delivery_carrier_shipments',cfg.publishable,token,{actor:user.id});
+        if((sh.shipments||[]).some(x=>String(x.order_id)===order.id&&x.state==='created'))
+          fail(409,'لا يمكن تعديل الطلب بعد إصدار بوليصة شركة الشحن');
+      }catch(e){if(e.status===409)throw e;/* جدول شحنات الشركات غير مفعّل بعد: لا بوليصة صادرة من التطبيق */}
+      return res.status(200).json(await request(cfg,'/rest/v1/rpc/delivery_order_update',cfg.publishable,token,{actor:user.id,p_order_id:order.id,p_order_data:order}));
+    }
     if(action==='assign_order_courier'){
       const a=validate(action,payload);
       return res.status(200).json(await request(cfg,'/rest/v1/rpc/delivery_order_courier_assign',cfg.publishable,token,{actor:user.id,p_order_id:a.order_id,p_courier_id:a.courier_id,p_courier_name:a.courier_name,p_courier_phone:a.courier_phone}));
