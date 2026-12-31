@@ -1,6 +1,6 @@
 'use strict';
 // Vercel serverless API. Database access follows the signed-in manager's JWT and RLS.
-const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings','courier_link','issue_imile','imile_label','save_imile_config','test_imile','issue_oto','oto_label','save_oto_config','test_oto']);
+const actions = new Set(['snapshot','create_order','save_courier','disable_courier','create_branch','save_branch','delete_branch','save_user','delete_user','create_carrier','save_carrier','save_settings','courier_link','assign_order_courier','issue_imile','imile_label','save_imile_config','test_imile','issue_oto','oto_label','save_oto_config','test_oto']);
 const adminActions = new Set(['save_branch','delete_branch','save_user','delete_user','save_imile_config','test_imile','save_oto_config','test_oto']);
 const {createShipment:createImileShipment,testConnection:testImileConnection}=require('./_imile.js');
 const {createShipment:createOtoShipment,testConnection:testOtoConnection}=require('./_oto.js');
@@ -37,6 +37,14 @@ function validate(op,p){
     out.value=amount;out.parcels=parcels;out.pieces=out.items.reduce((n,i)=>n+i.quantity,0);out.itemsSubtotal=out.items.reduce((n,i)=>n+Math.round(i.unitPrice*100)*i.quantity,0)/100;out.status='جديد';
     return out;
   }
+  if(op==='assign_order_courier'){
+    const orderId=clean(p.order_id,80,true), courierId=clean(p.courier_id,80);
+    if(courierId&&!/^CR-[A-Z0-9-]+$/i.test(courierId))fail(400,'رقم المندوب غير صالح');
+    if(!courierId)return {order_id:orderId,courier_id:'',courier_name:'',courier_phone:''};
+    const phone=normalizeSaudiPhone(clean(p.courier_phone,24,true));
+    if(!phone)fail(400,'رقم جوال المندوب غير صالح: أدخله بصيغة 05xxxxxxxx أو 9665xxxxxxxx');
+    return {order_id:orderId,courier_id:courierId,courier_name:clean(p.courier_name,200,true),courier_phone:phone};
+  }
   if(op==='save_courier'||op==='disable_courier'){
     const id=clean(p.id,80,true);if(!/^CR-[A-Z0-9-]+$/i.test(id))fail(400,'رقم المندوب غير صالح');
     if(op==='disable_courier')return {id};
@@ -64,7 +72,7 @@ async function request(cfg,path,key,token,body,method){
     if(path.startsWith('/auth/v1/recover'))fail(502,'تعذر إرسال رابط الاسترجاع حالياً، حاول لاحقاً');
     if(path==='/auth/v1/user'&&method==='PUT')fail(401,'رابط الاسترجاع غير صالح أو منتهٍ، اطلب رابطاً جديداً');
     if(path.startsWith('/auth/'))fail(401,'بيانات الدخول غير صحيحة أو انتهت الجلسة');
-    if(path.includes('delivery_oto'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط OTO في Supabase أولاً');if(path.includes('delivery_imile')||path.includes('delivery_carrier_shipments'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط iMile في Supabase أولاً');if(path.includes('delivery_courier'))fail(r.status===404?502:400,'رابط البوليصة غير صالح أو منتهٍ، أو يلزم تنفيذ ملف SQL الخاص ببوليصة المندوب');if(r.status===401||r.status===403)fail(403,'غير مصرح');if(r.status===409)fail(409,'البيانات موجودة مسبقاً');fail(502,'تعذر تنفيذ العملية في قاعدة البيانات');
+    if(path.includes('delivery_oto'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط OTO في Supabase أولاً');if(path.includes('delivery_imile')||path.includes('delivery_carrier_shipments'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص بربط iMile في Supabase أولاً');if(path.includes('delivery_order_courier'))fail(r.status===404?502:400,'يلزم تنفيذ ملف SQL الخاص باختيار مندوب الطلب في Supabase أولاً');if(path.includes('delivery_courier'))fail(r.status===404?502:400,'رابط البوليصة غير صالح أو منتهٍ، أو يلزم تنفيذ ملف SQL الخاص ببوليصة المندوب');if(r.status===401||r.status===403)fail(403,'غير مصرح');if(r.status===409)fail(409,'البيانات موجودة مسبقاً');fail(502,'تعذر تنفيذ العملية في قاعدة البيانات');
   }
   const text=await r.text();return text?JSON.parse(text):{};
 }
@@ -106,8 +114,8 @@ async function getAccess(cfg, token, userId){
 }
 const roleActions={
   admin:null,
-  branch_manager:new Set(['snapshot','create_order','save_courier','disable_courier','courier_link','issue_imile','imile_label','issue_oto','oto_label']),
-  shipping_staff:new Set(['snapshot','create_order','courier_link','issue_imile','imile_label','issue_oto','oto_label']),
+  branch_manager:new Set(['snapshot','create_order','save_courier','disable_courier','courier_link','assign_order_courier','issue_imile','imile_label','issue_oto','oto_label']),
+  shipping_staff:new Set(['snapshot','create_order','courier_link','assign_order_courier','issue_imile','imile_label','issue_oto','oto_label']),
   warehouse:new Set(['snapshot']),
   courier:new Set(['snapshot'])
 };
@@ -119,6 +127,14 @@ async function snapshotWithUsers(cfg, token, userId){
     const byId=new Map((latest.statuses||[]).map(x=>[x.id,x]));
     for(const order of snapshot.orders||[]){const st=byId.get(order.id);if(st){order.status=st.status;order.status_at=st.status_at;}}
   }catch(e){/* رابط البوليصة غير مفعّل في قاعدة البيانات بعد */}
+  try{
+    const oc=await request(cfg,'/rest/v1/rpc/delivery_order_couriers',cfg.publishable,token,{actor:userId});
+    const byOrder=new Map((oc.assignments||[]).map(x=>[String(x.order_id),x]));
+    for(const order of snapshot.orders||[]){
+      const a=byOrder.get(String(order.id));
+      if(a){order.courierId=a.courier_id||'';order.courierName=a.courier_name||'';order.courierPhone=a.courier_phone||'';}
+    }
+  }catch(e){/* اختيار مندوب الطلب غير مفعّل في قاعدة البيانات بعد */}
   try{
     const sh=await request(cfg,'/rest/v1/rpc/delivery_carrier_shipments',cfg.publishable,token,{actor:userId});
     snapshot.shipments=sh.shipments||[];
@@ -389,9 +405,19 @@ module.exports=async function handler(req,res){
     const allowed=roleActions[access.role];
     if(allowed&&!allowed.has(action))fail(403,'صلاحيتك لا تسمح بهذه العملية');
     if(action==='snapshot')return res.status(200).json(await snapshotWithUsers(cfg,token,user.id));
+    if(action==='assign_order_courier'){
+      const a=validate(action,payload);
+      return res.status(200).json(await request(cfg,'/rest/v1/rpc/delivery_order_courier_assign',cfg.publishable,token,{actor:user.id,p_order_id:a.order_id,p_courier_id:a.courier_id,p_courier_name:a.courier_name,p_courier_phone:a.courier_phone}));
+    }
     if(action==='courier_link'){
       const order=payload.order;
       if(!order||typeof order!=='object'||Array.isArray(order)||typeof order.id!=='string'||!order.id)fail(400,'بيانات الطلب ناقصة');
+      /* شركة الشحن لا تمنع رابط بوليصة مندوبنا؛ الاختيار المحفوظ على الطلب هو المرجع. */
+      try{
+        const oc=await request(cfg,'/rest/v1/rpc/delivery_order_couriers',cfg.publishable,token,{actor:user.id});
+        const a=(oc.assignments||[]).find(x=>String(x.order_id)===String(order.id));
+        if(a){order.courierId=a.courier_id||'';order.courierName=a.courier_name||'';order.courierPhone=a.courier_phone||'';}
+      }catch(e){/* يُنشأ الرابط ببيانات الطلب المرسلة إن لم يُفعَّل جدول الاختيار بعد */}
       const result=await request(cfg,'/rest/v1/rpc/delivery_courier_link_create',cfg.publishable,token,{actor:user.id,p_order_id:order.id,p_order_data:order});
       if(!result.token)fail(502,'تعذر إنشاء رابط البوليصة');
       return res.status(200).json({ok:true,url:origin+'/?waybill='+result.token});
