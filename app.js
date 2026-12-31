@@ -35,7 +35,7 @@ const EN={
 "قيد التوصيل":"In transit","المناديب المسجلون":"Registered couriers","الفروع النشطة":"Active branches","عرض التفاصيل":"View details",
 "آخر الطلبات":"Latest orders","إنشاء طلب جديد":"Create new order","لا توجد طلبات بعد. ابدأ بإنشاء أول طلب شحن.":"No orders yet. Create your first shipment.",
 "رقم الطلب":"Order no.","العميل":"Customer","الجوال":"Mobile","المدينة":"City","الحي":"District","الشارع":"Street","الأصناف":"Items",
-"قيمة الطلب (ر.س)":"Order value (SAR)","شركة الشحن":"Carrier","مندوبنا":"Our courier","المندوب":"Courier","-- بدون مندوب --":"-- No courier --","تم حفظ المندوب على الطلب":"Courier saved on the order","اختر مندوبنا من صف الطلب أولاً، ثم أرسل له واتساب.":"Choose our courier in the order row first, then send WhatsApp.","الحالة":"Status","إجراءات":"Actions","تكرار الطلب":"Repeat order","واتساب":"WhatsApp",
+"قيمة الطلب (ر.س)":"Order value (SAR)","شركة الشحن":"Carrier","مندوبنا":"Our courier","المندوب":"Courier","-- بدون مندوب --":"-- No courier --","تم حفظ المندوب على الطلب":"Courier saved on the order","اختر مندوبنا من صف الطلب أولاً، ثم أرسل له واتساب.":"Choose our courier in the order row first, then send WhatsApp.","الحالة":"Status","إجراءات":"Actions","تكرار الطلب":"Repeat order","تعديل الطلب":"Edit order","حفظ التعديلات":"Save changes","تعديل طلب شحن":"Edit shipment","لا يمكن تعديل الطلب بعد إصدار بوليصة شركة الشحن":"The order cannot be edited after a carrier waybill has been issued","واتساب":"WhatsApp",
 "جديد":"New","＋ إنشاء طلب":"＋ Create order","لا توجد طلبات للعرض حالياً.":"No orders to show.",
 "إضافة مندوب جديد":"Add courier","تعديل بيانات المندوب":"Edit courier","اسم المندوب *":"Courier name *","رقم الجوال (واتساب) *":"Mobile (WhatsApp) *",
 "المنطقة / التغطية":"Area / coverage","حفظ التعديل":"Save changes","＋ إضافة المندوب":"＋ Add courier","إلغاء التعديل":"Cancel edit",
@@ -427,8 +427,17 @@ function selectPreviousCustomer(index){
 function repeatOrder(index){
   const original=orders[index];if(original)render('create',original);
 }
-function prefillRepeatOrder(form,original){
-  fillOrderFields(form,original,[...customerFields,'payMethod','branch','carrier','courierId','length','width','height','weight','notes']);
+/* بوليصة شركة شحن صادرة (iMile أو غيرها) تمنع التعديل؛ بوليصتنا المحلية لا تمنعه. */
+function carrierWaybillIssued(o){
+  return !!o&&shipments.some(x=>String(x.order_id)===String(o.id)&&x.state==='created');
+}
+function editOrder(index){
+  const original=orders[index];if(!original)return;
+  if(carrierWaybillIssued(original)){toast('لا يمكن تعديل الطلب بعد إصدار بوليصة شركة الشحن');return;}
+  render('create',orderWithCourier(original),'edit');
+}
+function prefillRepeatOrder(form,original,mode){
+  fillOrderFields(form,original,[...customerFields,'payMethod','branch','carrier','courierId','length','width','height','weight','parcels','notes']);
   const items=orderItems(original);
   const container=document.getElementById('itemRows');
   container.innerHTML=Array.from({length:Math.max(1,items.length)},()=>itemRow()).join('');
@@ -443,10 +452,12 @@ function prefillRepeatOrder(form,original){
     const value=form.elements.namedItem('value');
     value.value=money(original.value);value.dataset.manual='1';
   }
-  document.getElementById('repeatNotice').textContent='تم نسخ بيانات الطلب '+original.id+'؛ راجع الأصناف وطريقة الدفع وقيمة الطلب ثم احفظ لإنشاء شحنة مستقلة.';
+  document.getElementById('repeatNotice').textContent=mode==='edit'
+    ?'أنت تعدّل الطلب رقم '+original.id+'؛ عدّل البيانات ثم احفظ وستبقى على نفس رقم الطلب.'
+    :'تم نسخ بيانات الطلب '+original.id+'؛ راجع الأصناف وطريقة الدفع وقيمة الطلب ثم احفظ لإنشاء شحنة مستقلة.';
 }
-function render(page,repeatSource=null){renderPage(page,repeatSource);translatePage();}
-function renderPage(page,repeatSource=null){currentPage=page;
+function render(page,repeatSource=null,mode=null){renderPage(page,repeatSource,mode);translatePage();}
+function renderPage(page,repeatSource=null,mode=null){currentPage=page;
   document.getElementById('page-title').textContent = titles[page];
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
   let c = document.getElementById('content');
@@ -456,7 +467,8 @@ function renderPage(page,repeatSource=null){currentPage=page;
   }
   else if(page==='create'){
     let courierOptions = couriers.map(cr=>`<option value="${cr.id}">${escapeItemHtml(cr.name)} (${escapeItemHtml(cr.phone)})${cr.area?' - '+escapeItemHtml(cr.area):''}</option>`).join('');
-    c.innerHTML = `<div class="form-card"><h3>إنشاء طلب شحن جديد</h3><p class="muted" id="repeatNotice">قم بتعبئة بيانات المستلم ومواصفات الشحنة لإصدار الطلب.</p><form id="orderForm" style="display:flex;flex-direction:column;gap:20px;">
+    const editing=mode==='edit'&&repeatSource;
+    c.innerHTML = `<div class="form-card"><h3>${editing?'تعديل طلب شحن رقم '+escapeItemHtml(repeatSource.id):'إنشاء طلب شحن جديد'}</h3><p class="muted" id="repeatNotice">قم بتعبئة بيانات المستلم ومواصفات الشحنة لإصدار الطلب.</p><form id="orderForm" style="display:flex;flex-direction:column;gap:20px;">
     
     <div style="background:#fdfdfd;padding:16px;border:1px solid #e2e8f0;border-radius:8px;">
       <h4 style="margin:0 0 12px 0;padding-bottom:8px;border-bottom:1px solid #e2e8f0;color:#c0a062;">الخطوة 1: بيانات المستلم</h4>
@@ -475,7 +487,7 @@ function renderPage(page,repeatSource=null){currentPage=page;
     <div style="background:#fdfdfd;padding:16px;border:1px solid #e2e8f0;border-radius:8px;">
       <h4 style="margin:0 0 12px 0;padding-bottom:8px;border-bottom:1px solid #e2e8f0;color:#c0a062;">الخطوة 2: معلومات الطلب والمنتجات</h4>
       <div class="fields">
-        <div class="field"><label>رقم الطلب (تلقائي)</label><input name="orderNum" readonly value="${newOrderNumber()}"></div>
+        <div class="field"><label>رقم الطلب (تلقائي)</label><input name="orderNum" readonly value="${editing?escapeItemHtml(repeatSource.id):newOrderNumber()}"></div>
         <div class="field"><label>قيمة الطلب النهائية (ر.س)</label><input name="value" type="number" min="0" required step="0.01" value="0.00"><small class="muted">تُحسب تلقائياً ويمكن تعديلها للشحن والخصومات.</small></div>
         <div class="field"><label>طريقة الدفع</label><select name="payMethod"><option>دفع إلكتروني</option><option>الدفع عند الاستلام</option></select></div>
         <div class="field span2"><label>الأصناف</label><div id="itemRows">${itemRow()}</div><button type="button" class="btn secondary" onclick="addItemRow()">＋ إضافة صنف</button><p><b>إجمالي الأصناف: <output id="itemsSubtotal">0.00</output> ر.س</b> <button type="button" class="btn secondary" onclick="updateItemTotals(true)">مطابقة قيمة الطلب بالإجمالي</button></p></div>
@@ -496,14 +508,14 @@ function renderPage(page,repeatSource=null){currentPage=page;
       </div>
     </div>
 
-    <div class="fields span2 actions"><button class="btn primary">حفظ الطلب</button><button type="button" class="btn secondary" onclick="render('dashboard')">إلغاء</button></div>
+    <div class="fields span2 actions"><button class="btn primary">${editing?'حفظ التعديلات':'حفظ الطلب'}</button><button type="button" class="btn secondary" onclick="render('dashboard')">إلغاء</button></div>
     
     </form></div>`;
     const orderForm=document.getElementById('orderForm');
     document.getElementById('itemRows').addEventListener('input',()=>updateItemTotals());
     orderForm.elements.value.addEventListener('input',e=>e.target.dataset.manual='1');
     updateItemTotals();
-    if(repeatSource)prefillRepeatOrder(orderForm,repeatSource);
+    if(repeatSource)prefillRepeatOrder(orderForm,repeatSource,mode);
     orderForm.onsubmit = async e => {
       e.preventDefault();
       let d = Object.fromEntries(new FormData(e.target));
@@ -516,16 +528,26 @@ function renderPage(page,repeatSource=null){currentPage=page;
       let selected = couriers.find(cr=>cr.id===d.courierId);
       const order={
         ...d,
-        id: newOrderNumber(),
+        id: editing ? String(repeatSource.id) : newOrderNumber(),
         items,
         itemsSubtotal: totals.subtotal,
         pieces: totals.pieces,
         courierName: selected ? selected.name : '',
         courierPhone: selected ? selected.phone : '',
-        status: 'جديد'
+        status: editing ? (repeatSource.status||'جديد') : 'جديد'
       };
       const btn=orderForm.querySelector('button.btn.primary');btn.disabled=true;
-      try{await api('create_order',order);await refreshData();toast('تم حفظ الطلب في قاعدة البيانات');render('dashboard');}catch(e){toast(e.message);}finally{btn.disabled=false;}
+      try{
+        await api(editing?'update_order':'create_order',order);
+        if(editing){
+          /* مزامنة اختيار المندوب حتى لا يغطي الاختيار القديم على التعديل. */
+          try{await api('assign_order_courier',{order_id:order.id,courier_id:selected?selected.id:'',courier_name:selected?selected.name:'',courier_phone:selected?selected.phone:''});}
+          catch(e){toast('حُفظ التعديل، لكن تعذر تحديث اختيار المندوب: '+e.message);}
+        }
+        await refreshData();
+        toast(editing?'تم حفظ تعديلات الطلب رقم '+order.id:'تم حفظ الطلب في قاعدة البيانات');
+        render('dashboard');
+      }catch(e){toast(e.message);}finally{btn.disabled=false;}
     };
   }
   else if(page==='orders'||page==='new-orders'||page==='in-transit'){
@@ -729,5 +751,5 @@ function imileCell(o){
   return '';
 }
 function ordersTable(list){
-  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>شركة الشحن</th><th>مندوبنا</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${escapeItemHtml(o.id)}</td><td>${escapeItemHtml(o.customer)}</td><td>${escapeItemHtml(o.phone)}</td><td>${escapeItemHtml(o.city||'—')}</td><td>${escapeItemHtml(o.district||'—')}</td><td>${escapeItemHtml(o.street||'—')}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${escapeItemHtml(o.carrier||'—')}</td><td>${orderCourierSelect(o)}</td><td><span class="status ${o.status==='تم تسليمه'?'green':o.status==='تم رفضه'?'':'blue'}" ${o.status==='تم رفضه'?'style="background:#fdecec;color:#b91c1c"':''}>${escapeItemHtml(o.status)}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="repeatOrder(${orders.indexOf(o)})">تكرار الطلب</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${escapeItemHtml(o.id)}')">PDF 10×15</button> <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(o.id)}','a4')">PDF A4</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="copyWaybillLink('${escapeItemHtml(o.id)}')">رابط البوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${escapeItemHtml(o.id)}')">واتساب</button>${imileCell(o)}${otoCell(o)}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>شركة الشحن</th><th>مندوبنا</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${escapeItemHtml(o.id)}</td><td>${escapeItemHtml(o.customer)}</td><td>${escapeItemHtml(o.phone)}</td><td>${escapeItemHtml(o.city||'—')}</td><td>${escapeItemHtml(o.district||'—')}</td><td>${escapeItemHtml(o.street||'—')}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${escapeItemHtml(o.carrier||'—')}</td><td>${orderCourierSelect(o)}</td><td><span class="status ${o.status==='تم تسليمه'?'green':o.status==='تم رفضه'?'':'blue'}" ${o.status==='تم رفضه'?'style="background:#fdecec;color:#b91c1c"':''}>${escapeItemHtml(o.status)}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" ${carrierWaybillIssued(o)?'disabled title="لا يمكن تعديل الطلب بعد إصدار بوليصة شركة الشحن"':''} onclick="editOrder(${orders.indexOf(o)})">تعديل الطلب</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="repeatOrder(${orders.indexOf(o)})">تكرار الطلب</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${escapeItemHtml(o.id)}')">PDF 10×15</button> <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(o.id)}','a4')">PDF A4</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="copyWaybillLink('${escapeItemHtml(o.id)}')">رابط البوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${escapeItemHtml(o.id)}')">واتساب</button>${imileCell(o)}${otoCell(o)}</td></tr>`).join('')}</tbody></table></div>`;
 }
