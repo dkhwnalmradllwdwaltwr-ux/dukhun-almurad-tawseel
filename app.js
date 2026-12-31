@@ -35,7 +35,7 @@ const EN={
 "قيد التوصيل":"In transit","المناديب المسجلون":"Registered couriers","الفروع النشطة":"Active branches","عرض التفاصيل":"View details",
 "آخر الطلبات":"Latest orders","إنشاء طلب جديد":"Create new order","لا توجد طلبات بعد. ابدأ بإنشاء أول طلب شحن.":"No orders yet. Create your first shipment.",
 "رقم الطلب":"Order no.","العميل":"Customer","الجوال":"Mobile","المدينة":"City","الحي":"District","الشارع":"Street","الأصناف":"Items",
-"قيمة الطلب (ر.س)":"Order value (SAR)","المندوب":"Courier","الحالة":"Status","إجراءات":"Actions","تكرار الطلب":"Repeat order","واتساب":"WhatsApp",
+"قيمة الطلب (ر.س)":"Order value (SAR)","شركة الشحن":"Carrier","مندوبنا":"Our courier","المندوب":"Courier","-- بدون مندوب --":"-- No courier --","تم حفظ المندوب على الطلب":"Courier saved on the order","اختر مندوبنا من صف الطلب أولاً، ثم أرسل له واتساب.":"Choose our courier in the order row first, then send WhatsApp.","الحالة":"Status","إجراءات":"Actions","تكرار الطلب":"Repeat order","واتساب":"WhatsApp",
 "جديد":"New","＋ إنشاء طلب":"＋ Create order","لا توجد طلبات للعرض حالياً.":"No orders to show.",
 "إضافة مندوب جديد":"Add courier","تعديل بيانات المندوب":"Edit courier","اسم المندوب *":"Courier name *","رقم الجوال (واتساب) *":"Mobile (WhatsApp) *",
 "المنطقة / التغطية":"Area / coverage","حفظ التعديل":"Save changes","＋ إضافة المندوب":"＋ Add courier","إلغاء التعديل":"Cancel edit",
@@ -234,14 +234,62 @@ function toast(msg){
   setTimeout(()=>t.style.display='none',2600);
 }
 
+function courierForOrder(o){
+  if(!o)return null;
+  if(o.courierId){
+    const byId=couriers.find(x=>String(x.id)===String(o.courierId));
+    if(byId)return byId;
+  }
+  const name=String(o.courierName||'').trim();
+  const phone=normalizePhone(o.courierPhone);
+  if(!name||name===String(o.carrier||'').trim())return null;
+  return couriers.find(x=>String(x.name||'').trim()===name&&(!phone||normalizePhone(x.phone)===phone))
+      || couriers.find(x=>phone&&normalizePhone(x.phone)===phone)
+      || null;
+}
 function orderWithCourier(o){
   const order={...o};
-  const c=order.courierId?couriers.find(x=>x.id===order.courierId):null;
+  const c=courierForOrder(order);
   if(c){
-    if(!String(order.courierName||'').trim())order.courierName=c.name||'';
+    order.courierId=c.id;
+    order.courierName=c.name||order.courierName||'';
     if(!normalizePhone(order.courierPhone))order.courierPhone=c.phone||'';
+  }else if(String(order.courierName||'').trim()===String(order.carrier||'').trim()){
+    /* شركة الشحن ليست المندوب: لا نعرضها ولا نستخدمها كمندوب. */
+    order.courierName='';order.courierPhone='';
   }
   return order;
+}
+async function assignOrderCourier(orderId,courierId,select){
+  const order=orders.find(x=>String(x.id)===String(orderId));
+  if(!order||courierId==='__current')return;
+  const courier=courierId?couriers.find(x=>String(x.id)===String(courierId)):null;
+  if(courierId&&!courier){toast('المندوب غير موجود في القائمة');render(currentPage);return;}
+  if(select)select.disabled=true;
+  try{
+    await api('assign_order_courier',{
+      order_id:String(order.id),
+      courier_id:courier?String(courier.id):'',
+      courier_name:courier?courier.name:'',
+      courier_phone:courier?courier.phone:''
+    });
+    order.courierId=courier?courier.id:'';
+    order.courierName=courier?courier.name:'';
+    order.courierPhone=courier?courier.phone:'';
+    toast('تم حفظ المندوب على الطلب');
+    render(currentPage);
+  }catch(e){
+    toast(e.message);
+    render(currentPage);
+  }
+}
+function orderCourierSelect(o){
+  const order=orderWithCourier(o);
+  const selected=courierForOrder(order);
+  const currentName=String(order.courierName||'').trim();
+  const currentOption=!selected&&currentName
+    ? `<option value="__current" selected>${escapeItemHtml(currentName)}${order.courierPhone?' ('+escapeItemHtml(localPhone(order.courierPhone)||order.courierPhone)+')':''}</option>`:'';
+  return `<select aria-label="مندوبنا" style="min-width:170px;max-width:230px" onchange="assignOrderCourier('${escapeItemHtml(o.id)}',this.value,this)"><option value="" ${!selected&&!currentName?'selected':''}>-- بدون مندوب --</option>${currentOption}${couriers.map(cr=>`<option value="${escapeItemHtml(cr.id)}" ${selected&&String(selected.id)===String(cr.id)?'selected':''}>${escapeItemHtml(cr.name)} (${escapeItemHtml(localPhone(cr.phone)||cr.phone)})</option>`).join('')}</select>`;
 }
 async function courierWaybillUrl(o){
   const data=await api('courier_link',{order:orderWithCourier(o)});
@@ -253,14 +301,15 @@ async function copyWaybillLink(id){
   catch(e){toast(e.message);}
 }
 async function sendWhatsApp(id){
-  let o = orders.find(x=>x.id===id);
-  if(!o) return;
+  let found = orders.find(x=>x.id===id);
+  if(!found) return;
+  let o = orderWithCourier(found);
   let phone = o.courierPhone ? normalizePhone(o.courierPhone) : '';
   if(!phone && o.courierId){
     let c = couriers.find(x=>x.id===o.courierId);
     if(c) phone = normalizePhone(c.phone);
   }
-  if(!phone){toast('رقم جوال المندوب غير مسجل في هذا الطلب. أكمل بيانات المندوب أولاً.');return;}
+  if(!phone){toast('اختر مندوبنا من صف الطلب أولاً، ثم أرسل له واتساب.');return;}
   let link='';
   try{link=await courierWaybillUrl(o);}
   catch(e){toast(e.message);return;}
@@ -295,7 +344,7 @@ function renderCourierWaybill(order){
     <div class="wb-rows">
       ${wbRow('رقم الطلب',order.id)}${wbRow('العميل',order.customer)}${wbRow('جوال العميل',order.phone)}
       ${wbRow('المدينة',order.city)}${wbRow('الحي',order.district)}${wbRow('الشارع / العنوان التفصيلي',order.street)}
-      ${wbRow('رمز العنوان المختصر',order.address)}${wbRow('الفرع',order.branch)}${wbRow('المندوب',order.courierName)}${wbRow('جوال المندوب',localPhone(order.courierPhone)||order.courierPhone)}
+      ${wbRow('رمز العنوان المختصر',order.address)}${wbRow('الفرع',order.branch)}${wbRow('شركة الشحن',order.carrier)}${wbRow('المندوب',order.courierName)}${wbRow('جوال المندوب',localPhone(order.courierPhone)||order.courierPhone)}
       ${wbRow('عدد الطرود',String(order.parcels||1))}${wbRow('عدد القطع',String(order.pieces??'—'))}
       ${wbRow('الأصناف',orderItems(order).map(i=>i.name+' × '+i.quantity).join('، '))}
       ${wbRow('قيمة الطلب',(order.value??'—')+' ر.س')}${wbRow('طريقة الدفع',order.payMethod)}${wbRow('ملاحظات',order.notes||'لا توجد')}
@@ -439,7 +488,7 @@ function renderPage(page,repeatSource=null){currentPage=page;
       <div class="fields">
         <div class="field"><label>فرع الاستلام</label><select name="branch">${branches.map(b=>`<option>${escapeItemHtml(b.name)}</option>`).join('')}</select></div>
         <div class="field"><label>طريقة التوصيل</label><select name="carrier">${carriers.map(b=>`<option>${escapeItemHtml(b.name)}</option>`).join('')}</select></div>
-        <div class="field span2"><label>اختيار المندوب (لتوجيه طلب الواتساب)</label><select name="courierId"><option value="">-- بدون تحديد مندوب --</option>${courierOptions}</select></div>
+        <div class="field span2"><label>اختيار مندوبنا (مستقل عن شركة الشحن، لتوجيه طلب الواتساب)</label><select name="courierId"><option value="">-- بدون تحديد مندوب --</option>${courierOptions}</select></div>
         <div class="field"><label>الطول (سم) - اختياري</label><input name="length" type="number" min="0" placeholder="مثال: 20"></div>
         <div class="field"><label>العرض (سم) - اختياري</label><input name="width" type="number" min="0" placeholder="مثال: 20"></div>
         <div class="field"><label>الارتفاع (سم) - اختياري</label><input name="height" type="number" min="0" placeholder="مثال: 15"></div>
@@ -680,5 +729,5 @@ function imileCell(o){
   return '';
 }
 function ordersTable(list){
-  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>المندوب</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${escapeItemHtml(o.id)}</td><td>${escapeItemHtml(o.customer)}</td><td>${escapeItemHtml(o.phone)}</td><td>${escapeItemHtml(o.city||'—')}</td><td>${escapeItemHtml(o.district||'—')}</td><td>${escapeItemHtml(o.street||'—')}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${escapeItemHtml(o.courierName||o.carrier)}</td><td><span class="status ${o.status==='تم تسليمه'?'green':o.status==='تم رفضه'?'':'blue'}" ${o.status==='تم رفضه'?'style="background:#fdecec;color:#b91c1c"':''}>${escapeItemHtml(o.status)}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="repeatOrder(${orders.indexOf(o)})">تكرار الطلب</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${escapeItemHtml(o.id)}')">PDF 10×15</button> <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(o.id)}','a4')">PDF A4</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="copyWaybillLink('${escapeItemHtml(o.id)}')">رابط البوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${escapeItemHtml(o.id)}')">واتساب</button>${imileCell(o)}${otoCell(o)}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الجوال</th><th>المدينة</th><th>الحي</th><th>الشارع</th><th>الأصناف</th><th>قيمة الطلب (ر.س)</th><th>شركة الشحن</th><th>مندوبنا</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${list.map(o=>`<tr><td>${escapeItemHtml(o.id)}</td><td>${escapeItemHtml(o.customer)}</td><td>${escapeItemHtml(o.phone)}</td><td>${escapeItemHtml(o.city||'—')}</td><td>${escapeItemHtml(o.district||'—')}</td><td>${escapeItemHtml(o.street||'—')}</td><td>${orderItemsHtml(o)}</td><td>${o.value!=null&&o.value!==''?money(o.value):'—'}</td><td>${escapeItemHtml(o.carrier||'—')}</td><td>${orderCourierSelect(o)}</td><td><span class="status ${o.status==='تم تسليمه'?'green':o.status==='تم رفضه'?'':'blue'}" ${o.status==='تم رفضه'?'style="background:#fdecec;color:#b91c1c"':''}>${escapeItemHtml(o.status)}</span></td><td style="white-space:nowrap"><button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="repeatOrder(${orders.indexOf(o)})">تكرار الطلب</button> <button type="button" class="btn secondary" style="padding:4px 8px;font-size:12px" onclick="printWaybill('${escapeItemHtml(o.id)}')">PDF 10×15</button> <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(o.id)}','a4')">PDF A4</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="copyWaybillLink('${escapeItemHtml(o.id)}')">رابط البوليصة</button> <button type="button" class="btn primary" style="padding:4px 8px;font-size:12px;background:#25D366;border-color:#25D366;color:#fff" onclick="sendWhatsApp('${escapeItemHtml(o.id)}')">واتساب</button>${imileCell(o)}${otoCell(o)}</td></tr>`).join('')}</tbody></table></div>`;
 }
