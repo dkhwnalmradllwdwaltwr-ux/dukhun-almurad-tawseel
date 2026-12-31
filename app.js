@@ -53,7 +53,7 @@ const EN={
 "التقارير والإحصائيات":"Reports & statistics","تم الحفظ في قاعدة البيانات":"Saved to database",
 "إنشاء طلب شحن جديد":"Create new shipment","حفظ الطلب":"Save order","إضافة صنف":"Add item","＋ إضافة صنف":"＋ Add item","حذف الصنف":"Remove item",
 "اسم الصنف *":"Item name *","الكمية *":"Quantity *","سعر الوحدة (ر.س) *":"Unit price (SAR) *","إجمالي الصنف (ر.س)":"Line total (SAR)",
-"ر.س":"SAR","ر.س/وحدة":"SAR/unit","رابط البوليصة":"Waybill link","إصدار بوليصة iMile":"Issue iMile waybill","بوليصة iMile PDF":"iMile waybill PDF","تتبع iMile":"Track iMile","إصدار بوليصة OTO":"Issue OTO waybill","بوليصة OTO PDF":"OTO waybill PDF","تتبع OTO":"Track OTO","رقم التتبع":"Tracking number","تم استلامه":"Received","تم تسليمه":"Delivered","تم رفضه":"Rejected","بوليصة توصيل":"Delivery waybill","إرسال رسالة واتساب للعميل":"Send WhatsApp message to customer","جوال المندوب":"Courier mobile","لا يمكن إرسال رسالة العميل: اسم المندوب أو رقم جواله غير مسجل في هذا الطلب. تواصل مع الفرع لإكمال بيانات المندوب ثم أعد فتح الرابط.":"Cannot send the customer message: the courier name or mobile is not recorded on this order. Contact the branch to complete the courier details, then reopen the link.","رقم جوال المندوب غير مسجل في هذا الطلب. أكمل بيانات المندوب أولاً.":"The courier mobile is not recorded on this order. Complete the courier details first."
+"ر.س":"SAR","ر.س/وحدة":"SAR/unit","رابط البوليصة":"Waybill link","إصدار بوليصة iMile":"Issue iMile waybill","بوليصة iMile PDF":"iMile waybill PDF","تتبع iMile":"Track iMile","إصدار بوليصة OTO":"Issue OTO waybill","بوليصة OTO PDF":"OTO waybill PDF","تتبع OTO":"Track OTO","رقم التتبع":"Tracking number","تم استلامه":"Received","تم استلامه وإرسال رسالة العميل":"Received — send customer message","تم تسليمه":"Delivered","تم رفضه":"Rejected","بوليصة توصيل":"Delivery waybill","جوال المندوب":"Courier mobile","لا يمكن إرسال رسالة العميل: اسم المندوب أو رقم جواله غير مسجل في هذا الطلب. تواصل مع الفرع لإكمال بيانات المندوب ثم أعد فتح الرابط.":"Cannot send the customer message: the courier name or mobile is not recorded on this order. Contact the branch to complete the courier details, then reopen the link.","رقم جوال المندوب غير مسجل في هذا الطلب. أكمل بيانات المندوب أولاً.":"The courier mobile is not recorded on this order. Complete the courier details first."
 };
 function tr(text){
   if(lang!=='en'||typeof text!=='string')return text;
@@ -356,12 +356,12 @@ function renderCourierWaybill(order){
       <button type="button" class="btn secondary" onclick="downloadLocalWaybill('${escapeItemHtml(order.id)}','a4')">تنزيل PDF A4</button>
     </div>
     <div class="wb-actions">
-      <button type="button" class="btn primary" ${received||closed?'disabled':''} onclick="courierSetStatus('تم استلامه')">تم استلامه</button>
+      <button type="button" class="btn primary" ${received||closed?'disabled':''} onclick="courierSetStatus('تم استلامه')">${received?'تم استلامه':'تم استلامه وإرسال رسالة العميل'}</button>
       <button type="button" class="btn wb-delivered" ${received?'':'disabled'} onclick="courierSetStatus('تم تسليمه')">تم تسليمه</button>
       <button type="button" class="btn wb-rejected" ${received?'':'disabled'} onclick="courierSetStatus('تم رفضه')">تم رفضه</button>
     </div>
-    ${received?(courierCustomerWhatsAppUrl(order)?`<div class="wb-links" style="grid-template-columns:1fr"><a class="btn primary" target="_blank" rel="noopener" style="background:#25D366;border-color:#25D366;color:#fff;text-align:center;text-decoration:none" href="${escapeItemHtml(courierCustomerWhatsAppUrl(order))}">إرسال رسالة واتساب للعميل</a></div>`:`<p class="wb-status" style="background:#fdecec;color:#b91c1c">لا يمكن إرسال رسالة العميل: اسم المندوب أو رقم جواله غير مسجل في هذا الطلب. تواصل مع الفرع لإكمال بيانات المندوب ثم أعد فتح الرابط.</p>`):''}
-    <p class="muted" style="text-align:center">${closed?'أُغلق هذا الطلب، شكراً لك.':received?'إذا لم يفتح واتساب تلقائياً اضغط زر إرسال رسالة واتساب للعميل، ثم اضغط إرسال داخل واتساب. وبعد التسليم أو الرفض أشّر الحالة هنا وستظهر عند المدير.':'عند استلام الطلب من الفرع اضغط «تم استلامه».'}</p>
+    ${received&&!courierCustomerWhatsAppUrl(order)?`<p class="wb-status" style="background:#fdecec;color:#b91c1c">لا يمكن إرسال رسالة العميل: اسم المندوب أو رقم جواله غير مسجل في هذا الطلب. تواصل مع الفرع لإكمال بيانات المندوب ثم أعد فتح الرابط.</p>`:''}
+    <p class="muted" style="text-align:center">${closed?'أُغلق هذا الطلب، شكراً لك.':received?'تم تأشير الاستلام وفتح رسالة العميل جاهزة في واتساب؛ اضغط إرسال داخل واتساب. وبعد التسليم أو الرفض أشّر الحالة هنا وستظهر عند المدير.':'عند استلام الطلب من الفرع اضغط «تم استلامه وإرسال رسالة العميل» مرة واحدة؛ سيُؤشَّر الاستلام وتُفتح رسالة العميل جاهزة في واتساب من هذا الجهاز.'}</p>
   </div>`;
   translatePage();
 }
@@ -369,24 +369,42 @@ let courierStatusBusy=false;
 async function courierSetStatus(status){
   if(courierStatusBusy)return;
   courierStatusBusy=true;
+  /* زر واحد مدمج: ضغطة «تم استلامه وإرسال رسالة العميل» تؤشّر الاستلام
+     وتفتح رسالة العميل جاهزة في واتساب من الجهاز الذي ضغط، دون ضغطة
+     ثانية للفتح. نفتح النافذة فوراً مع الضغطة قبل انتظار الخادم حتى لا
+     يحجبها المتصفح، ثم نوجّهها لرابط واتساب بعد نجاح التأشير.
+     الحد: دون ربط واتساب رسمي لا تُرسل الرسالة فعلياً من الخادم؛
+     الإرسال داخل واتساب بضغطة المندوب. */
+  let whatsappWindow=null;
+  let whatsappUrl='';
+  if(status==='تم استلامه'){
+    whatsappUrl=courierCustomerWhatsAppUrl(orders[0]||{});
+    if(whatsappUrl)whatsappWindow=window.open('about:blank','_blank');
+  }
   try{
     const data=await api('courier_status',{token:courierToken,status});
     const order=orders[0];order.status=data.status;
-    /* يظهر زر إرسال رسالة العميل فوراً بعد الاستلام، ونحاول فتح واتساب
-       العميل بالرسالة الجاهزة مباشرة. دون ربط واتساب رسمي لا يمكن إرسالها
-       فعلياً من الخادم؛ يبقى على المندوب ضغط زر الإرسال داخل واتساب،
-       وإن حجب المتصفح الفتح التلقائي يبقى الزر ظاهراً في الصفحة. */
     renderCourierWaybill(order);
     if(status==='تم استلامه'){
-      const url=courierCustomerWhatsAppUrl(order);
-      if(url){
-        const opened=window.open(url,'_blank');
-        toast(opened?'تم تأشير الاستلام وفتح واتساب العميل بالرسالة الجاهزة':'تم تأشير الاستلام، اضغط زر إرسال رسالة واتساب للعميل');
+      whatsappUrl=courierCustomerWhatsAppUrl(order)||whatsappUrl;
+      if(whatsappUrl){
+        if(whatsappWindow&&!whatsappWindow.closed){
+          whatsappWindow.location.href=whatsappUrl;
+          toast('تم تأشير الاستلام وفتح واتساب العميل بالرسالة الجاهزة');
+        }else{
+          const opened=window.open(whatsappUrl,'_blank');
+          toast(opened?'تم تأشير الاستلام وفتح واتساب العميل بالرسالة الجاهزة':'تم تأشير الاستلام، لكن المتصفح حجب فتح واتساب');
+        }
         return;
       }
+      toast('تم تأشير الاستلام، لكن اسم المندوب أو رقم جواله غير مسجل لإرسال رسالة العميل');
+      return;
     }
     toast('تم تأشير: '+status);
-  }catch(e){toast(e.message);}
+  }catch(e){
+    if(whatsappWindow&&!whatsappWindow.closed)whatsappWindow.close();
+    toast(e.message);
+  }
   finally{courierStatusBusy=false;}
 }
 (async function initCourierWaybill(){
